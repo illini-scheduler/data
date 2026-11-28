@@ -370,21 +370,29 @@ written when no summer term is loaded.
 
 ### `data/winter.json`
 
-The newest winter's classes (the Winter line and tab on course pages). Not written when no winter term is loaded.
+Winter session's classes, with the same fields as `summer.json` (the gen-ed finder's Winter view, the Winter line and tab on course pages, and the search). Course Explorer lists a winter in the fall (Winter
+2027, Dec 18, 2026 to Jan 15, 2027, in November 2026), so the coming winter is read from the Course Explorer API each
+build and earlier winters from Wade Fagen-Ulmschneider's mirror. Not written when no winter term is loaded.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `term` | string | `2026-wi` |
-| `label` | string | "Winter 2026" |
+| `term` | string | `2027-wi` |
+| `label` | string | "Winter 2027" |
 | `recent` | string[] | Up to the last 3 winters, oldest first |
-| `upcoming` | boolean | The winter is still ahead; false means it's last winter's list until the next is out |
+| `upcoming` | boolean | The winter is still ahead of the current term |
 | `next` | string | The winter after `term` |
-| `next_label` | string | "Winter 2027" |
+| `next_label` | string | "Winter 2028" |
 | `courses[].s` | string | Subject |
 | `courses[].n` | string | Number |
+| `courses[].t` | string | Title |
+| `courses[].cr` | [number, number] \| null | Fewest and most credit hours |
+| `courses[].codes` | string[] | Gen-ed codes |
 | `courses[].nSec` | number | Class sections |
 | `courses[].online` | string | `all`, `some` or `none` of its sections online |
+| `courses[].sess` | string[] | `full` (winter is one session) |
 | `courses[].ran` | number | How many of `recent` it ran in |
+| `courses[].gpa` | number \| null | Recent average GPA over all terms |
+| `courses[].page` | boolean | Has a course file (offered this term or next, or with recent grades) |
 
 ### `data/crns.json`
 
