@@ -723,7 +723,7 @@ courses are re-read.
 
 Answers to questions over the same data, from a Supabase Edge Function built from `api/` (BACKEND.md). They're the
 MCP server's answers, field for field, so the MCP tool descriptions in `mcp/src/server.ts` describe them too. It
-isn't deployed yet. Once the Supabase project is set up it's at `https://<ref>.supabase.co/functions/v1/api`, written
+isn't deployed yet (#247). It will be at `https://ttmnndoukapuazzqyxhi.supabase.co/functions/v1/api`, written
 `$API` below.
 
 | Endpoint | Answers | MCP tool |
