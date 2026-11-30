@@ -1912,8 +1912,8 @@
   "share": 0.972
  },
  "transit_feed_end": "2026-12-19",
- "repo_url": "https://github.com/kamransingri/illini-scheduler",
- "live_url": "https://raw.githubusercontent.com/kamransingri/illini-scheduler/live-seats/live.json",
+ "repo_url": "https://github.com/illini-scheduler/illini-scheduler",
+ "live_url": "https://raw.githubusercontent.com/illini-scheduler/illini-scheduler/live-seats/live.json",
  "n_courses": 7134,
  "history_terms": [
   "2022-fa",
