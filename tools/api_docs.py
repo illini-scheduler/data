@@ -17,8 +17,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from pipeline.config import SITE
+
 ROOT = Path(__file__).resolve().parent.parent
-API_MD = ROOT / "docs" / "API.md"
+# docs/API.md lives in the site's repository, the public reference for the data (illini-scheduler#339); the checkout
+# under SITE (pipeline/config.py) brings it with web/lib.
+
+API_MD = SITE / "docs" / "API.md"
 DATA_DIR = ROOT / "web" / "public" / "data"
 
 HEADING = re.compile(r"^#{2,4} `(?:data/)?([^`]+)`")

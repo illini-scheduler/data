@@ -14,8 +14,8 @@ illini-scheduler#337.
 | `pipeline/` | Python 3.11+: ingest (`course_explorer.py`, `gpa.py`, `rmp.py`, `availability.py`, `live_seats.py`...), instructor matching (`names.py`), degree and credit data (`degrees.py`, `catalog_import.py`, `ap_credit.py`), `export.py`, and `run.py`, which runs it all. Tests in `pipeline/tests/` |
 | `data/` | Hand-kept data, committed: `degrees/*.yaml`, `ap-credit/`, `ib-credit/`, `test-credit/`, `notes/`, `buildings.csv`, `name_overrides.csv`, `renumbered.csv`, `watch.txt`. Generated, never committed: `illini.db`, `raw/`, `availability/` |
 | `fixtures/` | Real data saved from each source for offline tests. Never written by hand ([fixtures/README.md](fixtures/README.md)) |
-| `docs/API.md` | Every exported file and field. A new field needs a row here, or `tools/api_docs.py`'s check in the tests fails |
-| `site/` | A shallow clone of the site's repository (`make site`, git ignores it). The pipeline reads `web/lib/terms.ts` and `web/lib/search.ts` from it; `SITE_DIR` points elsewhere |
+| `docs/` | `DEGREE-DATA.md`, `AP-CREDIT.md` and `REDDIT.md`: the hand-kept data formats and the Reddit job. Every exported file and field is documented in the site repository's [docs/API.md](https://github.com/illini-scheduler/illini-scheduler/blob/main/docs/API.md); `tools/api_docs.py` checks the export against it (from `site/`) |
+| `site/` | A shallow clone of the site's repository (`make site`, git ignores it). The pipeline reads `web/lib/terms.ts` and `web/lib/search.ts` from it, and the tests read `docs/API.md`; `SITE_DIR` points elsewhere |
 
 ## Commands
 
@@ -62,7 +62,8 @@ or merge them. They moved here from the site's repository on 2026-11-30 (illini-
   word for word from their source or parsed by tested code. Never write, guess or fill them in from memory. If a source
   can't be read, leave the data empty and say so.
 - Nothing behind a NetID login (Self-Service, Canvas, DARS) is ever fetched or scraped.
-- The exported JSON is a public API: a new field needs a row in `docs/API.md`, and renaming or removing one, or
+- The exported JSON is a public API: a new field needs a row in the site repository's `docs/API.md` (merge that
+  first: this repository's tests and nightly run check against it), and renaming or removing one, or
   changing its meaning, also raises `DATA_FORMAT` in `pipeline/export.py`.
 - Fixtures are saved from the real source with the commands in `fixtures/README.md`, never edited by hand.
 - Work on a `type/short-name` branch (`feature/`, `fix/`, `docs/`, `chore/`, `data/`) and merge through a pull request.
