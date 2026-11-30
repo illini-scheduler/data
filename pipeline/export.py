@@ -399,6 +399,9 @@ def run(conn: sqlite3.Connection, out_dir: Path = WEB_DATA, rename: Renamer | No
                 "pctA": r3(g["pct_A"]) if g else None,
                 "nSec": nxt["n_primary"], "nOpen": nxt["n_open"], "statusKnown": nxt["status_known"],
                 "best": best, "rmp": rmp_best, "opts": bundle_opts(secs),
+                # an online section next term: the gen-ed finder's Online filter (docs/API.md `onl`)
+                **({"onl": 1} if any(o["term"] == NEXT_TERM and (o["online_share"] or 0) > 0
+                                     for o in offerings.get(key, [])) else {}),
                 "profs": summaries[f"{subj} {num}"]["profs"],  # best-pick score inputs (web/lib/rank.ts)
             })
 

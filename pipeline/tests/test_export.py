@@ -69,6 +69,11 @@ def test_export_end_to_end(tmp_path):
     rhet_gened = [r for r in json.loads((tmp_path / "out" / "geneds.json").read_text())
                   if (r["s"], r["n"]) == ("RHET", "105")]
     assert rhet_gened and all(r["gpa"] is None and r["pctA"] is None for r in rhet_gened)
+    # `onl` is 1 exactly when next term's offering has an online share, and missing otherwise
+    for r in json.loads((tmp_path / "out" / "geneds.json").read_text()):
+        hist = json.loads((tmp_path / "out" / "course" / r["s"] / f"{r['n']}.json").read_text())["history"]
+        online = any(h["term"] == "2027-sp" and (h["online_share"] or 0) > 0 for h in hist)
+        assert r.get("onl") == (1 if online else None), (r["s"], r["n"])
     math = json.loads((tmp_path / "out" / "course" / "MATH" / "221.json").read_text())
     assert "2027-sp" not in math["terms"] and math["pattern"]["label"].startswith("Fall only")
     meta = json.loads((tmp_path / "out" / "meta.json").read_text())
