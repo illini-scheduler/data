@@ -35,7 +35,7 @@ SITE_URL = os.environ.get("SITE_URL", "https://illini-scheduler.github.io/illini
 # Seat changes found between site builds (pipeline/live_seats.py pushes them to this branch every ~10 minutes); the
 # "Just opened" page polls the file from raw.githubusercontent.com, which allows cross-origin reads.
 LIVE_URL = os.environ.get(
-    "LIVE_SEATS_URL", "https://raw.githubusercontent.com/illini-scheduler/illini-scheduler/live-seats/live.json")
+    "LIVE_SEATS_URL", "https://raw.githubusercontent.com/illini-scheduler/data/live-seats/live.json")
 RECENT_EVENT_DAYS = 7  # "Just opened" page window
 ONLINE_TYPES = {"ONL", "OLC", "OLD", "OD", "OLB"}
 MAX_BUNDLES = 400
