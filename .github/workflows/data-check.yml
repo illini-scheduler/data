@@ -22,7 +22,9 @@ jobs:
         with:
           repository: illini-scheduler/illini-scheduler
           path: site
-          sparse-checkout: web/lib
+          sparse-checkout: |
+            web/lib
+            docs/API.md
       - uses: actions/setup-python@v7
         with: { python-version: "3.11", cache: pip }
       - run: pip install -r requirements.txt
