@@ -47,11 +47,8 @@ jobs:
             data/raw/mtd
           key: osm-${{ github.run_id }}
           restore-keys: osm-
-      # The availability branch is still in the site's repository until illini-scheduler#338 moves it here
-      - name: Seat availability files from the availability branch
+      - name: Seat availability files from the availability branch (availability.yml)
         run: tools/availability-files.sh fetch
-        env:
-          AVAILABILITY_REPO: https://github.com/illini-scheduler/illini-scheduler.git
       - name: Refresh data (Wade's datasets + Course Explorer mirror, seat availability files, RMP)
         # SOURCE=csv: the live Course Explorer feed answers bursts from GitHub with HTTP 202 (site DECISIONS D11.3)
         run: RMP_BUDGET_SECONDS=$(( ${RMP_MINUTES:-20} * 60 )) make data SOURCE=csv

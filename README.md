@@ -39,7 +39,22 @@ least 95% of the courses the site serves now). Then it force-pushes `web/public/
 `site-data` branch, with `meta.json` at its root. If any step fails, nothing is published and the site keeps the last
 good data. `data/unmatched.csv` and the export's `meta.json` are kept as the run's `nightly-report` artifact for 30 days.
 
-Until illini-scheduler#338, the seat availability files still come from the site's repository (`AVAILABILITY_REPO`).
+## Automation
+
+| Workflow | When | What |
+| --- | --- | --- |
+| `nightly.yml` | 09:00 UTC, manual | Refreshes every source, checks the export and publishes it to `site-data` (above) |
+| `availability.yml` | Daily 04:17 UTC | Reads every course page of the next and current term (~1 request per second) for seat status, section rows and final exams; force-pushes `data/availability/*.json` to the one-commit `availability` branch |
+| `live-seats.yml` | Scheduled every 10 minutes (GitHub runs it a few times a day) | Re-reads the busiest next-term courses and those on `data/watch.txt` and force-pushes `live.json` to the one-commit `live-seats` branch; the site's Just opened polls it (`meta.json`'s `live_url`) |
+| `term-watch.yml` | Mondays | Opens an issue here with the rollover checklist when Course Explorer publishes a new term |
+| `citl-watch.yml` | Mondays | Opens an issue here with the diff when CITL's AP, IB, SAT or ACT tables change |
+| `data-check.yml` | The 10th of January, April, July and October | Opens the quarterly data check issue here |
+| `reddit.yml` | Sundays | r/UIUC course and instructor signal (docs/REDDIT.md), once the Reddit secrets are set |
+| `fetch-data.yml` | Manual | Refreshes `fixtures/` from the live sources and pushes it to `data/refresh-fixtures` for a pull request |
+| `ci.yml` | Every push and pull request | ruff, mypy, pytest; branch names |
+
+`live-seats`, `availability` and `site-data` are one commit each, replaced by their workflow. Never branch from them
+or merge them. They moved here from the site's repository on 2026-11-30 (illini-scheduler#338).
 
 ## Rules
 

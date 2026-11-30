@@ -1,0 +1,27 @@
+# Refreshes the real Course Explorer and RMP responses the tests use (fixtures/README.md), from GitHub's runners.
+# After a refresh, update the date in fixtures/README.md. `main` only takes pull requests, so this pushes the refresh to
+# the data/refresh-fixtures branch; open a pull request from it.
+name: Fetch data
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  fetch:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.11" }
+      - run: pip install -r requirements.txt
+      - name: Fetch Course Explorer XML + RMP answers for the tests
+        run: python -m pipeline.fetch_fixtures
+      - name: Commit fixtures
+        run: |
+          git config user.name "illini-scheduler-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add -f fixtures/
+          git diff --cached --quiet && { echo "Fixtures unchanged"; exit 0; }
+          git commit -m "data: refresh fixtures from live sources"
+          git push -f origin HEAD:refs/heads/data/refresh-fixtures
+          echo "::notice::Pushed to data/refresh-fixtures. Open a pull request: https://github.com/${GITHUB_REPOSITORY}/compare/main...data/refresh-fixtures"

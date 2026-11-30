@@ -696,7 +696,7 @@ An RSS 2.0 feed of a course's seat changes (the last 50), for feed readers. One 
 
 Seat changes from the last 48 hours, rewritten about every 10 minutes during the day by `.github/workflows/live-seats.yml`. It isn't
 under `data/`: read it from `meta.json` `live_url`, today
-`https://raw.githubusercontent.com/illini-scheduler/illini-scheduler/live-seats/live.json`. Only the busiest next-term
+`https://raw.githubusercontent.com/illini-scheduler/data/live-seats/live.json`. Only the busiest next-term
 courses are re-read.
 
 | Field | Type | Meaning |
