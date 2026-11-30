@@ -1,0 +1,46 @@
+# Illini Scheduler data
+
+The data behind [Illini Scheduler](https://illini-scheduler.github.io/illini-scheduler/), an unofficial course planner
+for UIUC students. A Python pipeline reads public sources into SQLite (`data/illini.db`) and exports the compact JSON
+the site, its MCP server and its HTTP API serve. The site's code is in
+[illini-scheduler/illini-scheduler](https://github.com/illini-scheduler/illini-scheduler).
+
+This repository was split out of the site's on 2026-11-30 with its history (illini-scheduler#335). Until that move is
+finished, the site's repository still has its own copy and still runs the nightly build; this one is where data work
+goes next.
+
+| Path | What's there |
+| --- | --- |
+| `pipeline/` | Python 3.11+: ingest (`course_explorer.py`, `gpa.py`, `rmp.py`, `availability.py`, `live_seats.py`...), instructor matching (`names.py`), degree and credit data (`degrees.py`, `catalog_import.py`, `ap_credit.py`), `export.py`, and `run.py`, which runs it all. Tests in `pipeline/tests/` |
+| `data/` | Hand-kept data, committed: `degrees/*.yaml`, `ap-credit/`, `ib-credit/`, `test-credit/`, `notes/`, `buildings.csv`, `name_overrides.csv`, `renumbered.csv`, `watch.txt`. Generated, never committed: `illini.db`, `raw/`, `availability/` |
+| `fixtures/` | Real data saved from each source for offline tests. Never written by hand ([fixtures/README.md](fixtures/README.md)) |
+| `docs/API.md` | Every exported file and field. A new field needs a row here, or `tools/api_docs.py`'s check in the tests fails |
+| `site/` | A shallow clone of the site's repository (`make site`, git ignores it). The pipeline reads `web/lib/terms.ts` and `web/lib/search.ts` from it; `SITE_DIR` points elsewhere |
+
+## Commands
+
+```sh
+pip install -r requirements.txt
+make site                          # clone the site's repository into site/, once
+make data-quick                    # CS, MATH, STAT, RHET only; `make data` for everything
+python -m pipeline.run --fixtures  # fully offline build from fixtures/
+make test                          # pytest (PYTEST_ARGS="-n auto" for every core)
+make lint                          # ruff and mypy
+```
+
+The export goes to `web/public/data/`, the same path the site's build reads.
+
+## Rules
+
+- Facts the site shows (degree requirements, AP, IB, SAT and ACT credit, restrictions, sections, grades) are copied
+  word for word from their source or parsed by tested code. Never write, guess or fill them in from memory. If a source
+  can't be read, leave the data empty and say so.
+- Nothing behind a NetID login (Self-Service, Canvas, DARS) is ever fetched or scraped.
+- The exported JSON is a public API: a new field needs a row in `docs/API.md`, and renaming or removing one, or
+  changing its meaning, also raises `DATA_FORMAT` in `pipeline/export.py`.
+- Fixtures are saved from the real source with the commands in `fixtures/README.md`, never edited by hand.
+- Work on a `type/short-name` branch (`feature/`, `fix/`, `docs/`, `chore/`, `data/`) and merge through a pull request.
+  The `data:` commit prefix is reserved for the bots.
+
+The site's [CONTRIBUTING.md](https://github.com/illini-scheduler/illini-scheduler/blob/main/CONTRIBUTING.md) has the
+rest: reviews, issues and how sources are credited.

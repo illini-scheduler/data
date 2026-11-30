@@ -104,7 +104,7 @@ def fake_client(api_status=200, changed="2026-10-29T21:14:44Z"):
 
     def handler(req):
         seen.append(req)
-        if req.url.host == "kamransingri.github.io":
+        if req.url.host == "illini-scheduler.github.io":
             return httpx.Response(200, json=meta())
         if api_status != 200:
             return httpx.Response(api_status, json={"message": "rate limited"})

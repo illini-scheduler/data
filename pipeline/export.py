@@ -30,12 +30,12 @@ from .renumbered import Renamer
 from .rmp import course_code, fits_subject
 from .transit import export_doc as transit_doc
 
-REPO_URL = "https://github.com/kamransingri/illini-scheduler"
-SITE_URL = os.environ.get("SITE_URL", "https://kamransingri.github.io/illini-scheduler")
+REPO_URL = "https://github.com/illini-scheduler/illini-scheduler"
+SITE_URL = os.environ.get("SITE_URL", "https://illini-scheduler.github.io/illini-scheduler")
 # Seat changes found between site builds (pipeline/live_seats.py pushes them to this branch every ~10 minutes); the
 # "Just opened" page polls the file from raw.githubusercontent.com, which allows cross-origin reads.
 LIVE_URL = os.environ.get(
-    "LIVE_SEATS_URL", "https://raw.githubusercontent.com/kamransingri/illini-scheduler/live-seats/live.json")
+    "LIVE_SEATS_URL", "https://raw.githubusercontent.com/illini-scheduler/illini-scheduler/live-seats/live.json")
 RECENT_EVENT_DAYS = 7  # "Just opened" page window
 ONLINE_TYPES = {"ONL", "OLC", "OLD", "OD", "OLB"}
 MAX_BUNDLES = 400

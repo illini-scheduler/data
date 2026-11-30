@@ -1,0 +1,47 @@
+# Lint and tests on every push and pull request (README.md).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      # The pipeline reads web/lib/terms.ts and web/lib/search.ts from the site's repository (pipeline/config.py SITE)
+      - uses: actions/checkout@v7
+        with:
+          repository: illini-scheduler/illini-scheduler
+          path: site
+          sparse-checkout: web/lib
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.11", cache: pip }
+      - run: pip install -r requirements.txt
+      - run: make lint
+      - run: make test
+        env:
+          PYTEST_ARGS: -n auto
+
+  branch-name:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Branch name is type/short-name
+        env:
+          BRANCH: ${{ github.head_ref }}
+        run: |
+          if ! [[ "$BRANCH" =~ ^(feature|fix|docs|chore|data|hotfix|release)/[a-z0-9][a-z0-9-]*$ ]]; then
+            echo "::error::Branch '$BRANCH' should be named type/short-name, with type one of feature, fix, docs, chore, data, hotfix, release."
+            exit 1
+          fi

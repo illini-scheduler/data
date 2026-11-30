@@ -7,7 +7,7 @@ AI tools. To use the data from an AI app without writing code, add the MCP serve
 ask questions instead of downloading whole files ("open CS sections after 5pm"), use the [HTTP API](#http-api) at the
 end of this page.
 
-- **Base URL:** `https://kamransingri.github.io/illini-scheduler/data/`
+- **Base URL:** `https://illini-scheduler.github.io/illini-scheduler/data/`
 - **Rebuilt:** nightly at 09:00 UTC (`.github/workflows/pages.yml`). `meta.json` `built_at` says when. Seat status in
   the files is from the daily availability crawl. `live.json` (below) has changes from the last 48 hours, about every
   10 minutes.
@@ -18,7 +18,7 @@ end of this page.
   matters in [Course Explorer](https://courses.illinois.edu/) and Self-Service before you register.
   [LIMITATIONS.md](LIMITATIONS.md) lists what the data gets wrong.
 - **Terms:** reusing the data is fine with credit to the sources below; the site's
-  [terms of use](https://kamransingri.github.io/illini-scheduler/terms/) have the rest, and the
+  [terms of use](https://illini-scheduler.github.io/illini-scheduler/terms/) have the rest, and the
   [AI use policy](AI-USE.md) covers AI tools. Our code (the site, the pipeline, this API and the MCP server) is under
   the [MIT licence](../LICENSE), but that covers only our own work, not the data below: each source keeps its own
   terms.
@@ -696,7 +696,7 @@ An RSS 2.0 feed of a course's seat changes (the last 50), for feed readers. One 
 
 Seat changes from the last 48 hours, rewritten about every 10 minutes during the day by `.github/workflows/live-seats.yml`. It isn't
 under `data/`: read it from `meta.json` `live_url`, today
-`https://raw.githubusercontent.com/kamransingri/illini-scheduler/live-seats/live.json`. Only the busiest next-term
+`https://raw.githubusercontent.com/illini-scheduler/illini-scheduler/live-seats/live.json`. Only the busiest next-term
 courses are re-read.
 
 | Field | Type | Meaning |

@@ -24,10 +24,10 @@ from typing import Any
 
 import httpx
 
-from .config import ROOT, USER_AGENT
+from .config import ROOT, SITE, USER_AGENT
 from .course_explorer import term_label
 
-LIVE_SITE = "https://kamransingri.github.io/illini-scheduler/"
+LIVE_SITE = "https://illini-scheduler.github.io/illini-scheduler/"
 WADE_REPO = "wadefagen/datasets"
 WADE_FILES = {
     "gpa": "gpa/uiuc-gpa-dataset.csv",
@@ -172,7 +172,7 @@ def repo_rows(repo: Path, meta: dict[str, Any], today: date) -> list[Row]:
     ]
     if len(set(years)) > 1:
         rows[-1].status, rows[-1].note = CHECK, f"programs from more than one catalog: {', '.join(sorted(set(years)))}"
-    rows.append(term_dates_row((repo / "web" / "lib" / "terms.ts").read_text(encoding="utf-8"), meta))
+    rows.append(term_dates_row((SITE / "web" / "lib" / "terms.ts").read_text(encoding="utf-8"), meta))
     return rows
 
 

@@ -45,14 +45,14 @@ from typing import Any
 
 import httpx
 
-from .config import DB_PATH, RAW, ROOT
+from .config import DB_PATH, RAW, SITE
 from .names import GPA_LAST_TRUNC
 
 SUBREDDIT = "UIUC"
 API = "https://oauth.reddit.com"
 TOKEN_URL = "https://www.reddit.com/api/v1/access_token"
 CACHE = RAW / "reddit"
-SEARCH_TS = ROOT / "web" / "lib" / "search.ts"
+SEARCH_TS = SITE / "web" / "lib" / "search.ts"
 MODEL = "claude-haiku-5-5"  # the issue names Claude Haiku; current generation
 REFERENCE = ("CS 124", "MATH 221", "STAT 107", "RHET 105")
 HALF_LIFE_YEARS = 2.0
