@@ -3,7 +3,7 @@ name = "illini-scheduler-pipeline"
 version = "0.18.0"
 license = "MIT"
 requires-python = ">=3.11"
-dependencies = ["pandas>=3.1.1", "httpx>=0.29.0", "lxml>=5", "pyyaml>=6.0.4"]
+dependencies = ["pandas>=3.1.1", "httpx>=0.29.0", "lxml>=6.2.0", "pyyaml>=6.0.4"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "hypothesis>=6", "ruff>=0.17.6", "mypy>=1.10", "types-PyYAML", "icalendar>=6"]
