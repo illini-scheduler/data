@@ -722,9 +722,9 @@ courses are re-read.
 ## HTTP API
 
 Answers to questions over the same data, from a Supabase Edge Function built from `api/` (BACKEND.md). They're the
-MCP server's answers, field for field, so the MCP tool descriptions in `mcp/src/server.ts` describe them too. It
-isn't deployed yet (#247). It will be at `https://ttmnndoukapuazzqyxhi.supabase.co/functions/v1/api`, written
-`$API` below.
+MCP server's answers, field for field, so the MCP tool descriptions in `mcp/src/server.ts` describe them too. It's
+at `https://ttmnndoukapuazzqyxhi.supabase.co/functions/v1/api`, written `$API` below, needs no key, and allows 60 requests a minute from one address. The
+OpenAPI description is at [`$API/v1/openapi.json`](https://ttmnndoukapuazzqyxhi.supabase.co/functions/v1/api/v1/openapi.json).
 
 | Endpoint | Answers | MCP tool |
 | --- | --- | --- |
