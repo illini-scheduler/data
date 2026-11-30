@@ -6,8 +6,8 @@ the site, its MCP server and its HTTP API serve. The site's code is in
 [illini-scheduler/illini-scheduler](https://github.com/illini-scheduler/illini-scheduler).
 
 This repository was split out of the site's on 2026-11-30 with its history (illini-scheduler#335). Until that move is
-finished, the site's repository still has its own copy and still runs the nightly build; this one is where data work
-goes next.
+finished, the site's repository still has its own copy; the site switches to this repository's `site-data` branch in
+illini-scheduler#337.
 
 | Path | What's there |
 | --- | --- |
@@ -29,6 +29,17 @@ make lint                          # ruff and mypy
 ```
 
 The export goes to `web/public/data/`, the same path the site's build reads.
+
+## Nightly data
+
+`nightly.yml` runs at 09:00 UTC (and by hand, with more minutes for Rate My Professors when its cache is cold). It
+refreshes every source with `make data SOURCE=csv`, runs `make lint` and `make test`, checks `docs/API.md` against the
+export (`tools/api_docs.py`) and that the export is whole (`tools/check_export.py`: `meta.json`, `search.json`, and at
+least 95% of the courses the site serves now). Then it force-pushes `web/public/data/` as the one commit on the
+`site-data` branch, with `meta.json` at its root. If any step fails, nothing is published and the site keeps the last
+good data. `data/unmatched.csv` and the export's `meta.json` are kept as the run's `nightly-report` artifact for 30 days.
+
+Until illini-scheduler#338, the seat availability files still come from the site's repository (`AVAILABILITY_REPO`).
 
 ## Rules
 

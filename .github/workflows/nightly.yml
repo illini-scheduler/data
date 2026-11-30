@@ -1,0 +1,103 @@
+# Nightly: read every source, check the result, and publish the export (web/public/data/) as the one commit on the
+# `site-data` branch, which the site's build downloads (illini-scheduler#337). Nothing is published when a step fails,
+# so the site keeps the last good data. README.md, "Nightly data".
+name: Nightly data
+on:
+  schedule:
+    - cron: "0 9 * * *" # 09:00 UTC, as the site's refresh ran before the move
+  workflow_dispatch:
+    inputs:
+      rmp_minutes:
+        description: Minutes for new Rate My Professors lookups (a cold cache needs more than the nightly 20)
+        default: "20"
+
+permissions:
+  contents: write # force-pushes site-data
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+      # The pipeline reads web/lib/terms.ts and web/lib/search.ts from the site's repository (pipeline/config.py SITE)
+      - uses: actions/checkout@v7
+        with:
+          repository: illini-scheduler/illini-scheduler
+          path: site
+          sparse-checkout: web/lib
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.11", cache: pip }
+      - run: pip install -r requirements.txt
+      - name: Restore RMP cache (7-day responses)
+        uses: actions/cache/restore@v6
+        with:
+          path: data/raw/rmp
+          key: rmp-${{ github.run_id }}
+          restore-keys: rmp-
+      - name: Restore OpenStreetMap and MTD caches (refreshed weekly)
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            data/raw/osm
+            data/raw/mtd
+          key: osm-${{ github.run_id }}
+          restore-keys: osm-
+      # The availability branch is still in the site's repository until illini-scheduler#338 moves it here
+      - name: Seat availability files from the availability branch
+        run: tools/availability-files.sh fetch
+        env:
+          AVAILABILITY_REPO: https://github.com/illini-scheduler/illini-scheduler.git
+      - name: Refresh data (Wade's datasets + Course Explorer mirror, seat availability files, RMP)
+        # SOURCE=csv: the live Course Explorer feed answers bursts from GitHub with HTTP 202 (site DECISIONS D11.3)
+        run: RMP_BUDGET_SECONDS=$(( ${RMP_MINUTES:-20} * 60 )) make data SOURCE=csv
+        env:
+          AVAILABILITY_MODE: file
+          RMP_MINUTES: ${{ inputs.rmp_minutes }} # empty on the schedule: 20 minutes
+      - name: Save RMP cache (even if later steps fail)
+        if: always()
+        uses: actions/cache/save@v6
+        with:
+          path: data/raw/rmp
+          key: rmp-${{ github.run_id }}
+      - name: Save OpenStreetMap and MTD caches (even if later steps fail)
+        if: always()
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            data/raw/osm
+            data/raw/mtd
+          key: osm-${{ github.run_id }}
+      - name: Lint and tests
+        run: make lint && make test
+        env:
+          PYTEST_ARGS: -n auto
+      - name: Every exported file and field is in docs/API.md
+        run: python -m tools.api_docs web/public/data
+      - name: The export is whole (no fewer than 95% of the courses site-data has now)
+        run: python -m tools.check_export web/public/data
+      - name: Unmatched instructors and the export's meta.json, for people to read
+        uses: actions/upload-artifact@v7
+        with:
+          name: nightly-report
+          path: |
+            data/unmatched.csv
+            web/public/data/meta.json
+          retention-days: 30
+      - name: Publish the export as the one commit on site-data
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tmp=$(mktemp -d)
+          cp -r web/public/data/. "$tmp"/
+          cd "$tmp"
+          git init -q -b site-data
+          git config user.name "illini-scheduler-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add -A
+          git commit -qm "site data $(date -u +%FT%H:%MZ) from ${GITHUB_SHA::7}"
+          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" site-data
