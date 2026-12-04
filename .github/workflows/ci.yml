@@ -43,6 +43,8 @@ jobs:
         env:
           BRANCH: ${{ github.head_ref }}
         run: |
+          # Dependabot names its own branches (dependabot/pip/lxml-gte-6.2.0), as the site's ci.yml allows
+          [[ "$BRANCH" =~ ^dependabot/[A-Za-z0-9._/-]+$ ]] && exit 0
           if ! [[ "$BRANCH" =~ ^(feature|fix|docs|chore|data|hotfix|release)/[a-z0-9][a-z0-9-]*$ ]]; then
             echo "::error::Branch '$BRANCH' should be named type/short-name, with type one of feature, fix, docs, chore, data, hotfix, release."
             exit 1

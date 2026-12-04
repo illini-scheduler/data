@@ -97,6 +97,7 @@ when a student asks (illini-scheduler#410).
   changing its meaning, also raises `DATA_FORMAT` in `pipeline/export.py`.
 - Fixtures are saved from the real source with the commands in `fixtures/README.md`, never edited by hand.
 - Work on a `type/short-name` branch (`feature/`, `fix/`, `docs/`, `chore/`, `data/`) and merge through a pull request.
+  Dependabot's own `dependabot/...` branches pass the branch-name check too.
   The `data:` commit prefix is reserved for the bots.
 
 The site's [CONTRIBUTING.md](https://github.com/illini-scheduler/illini-scheduler/blob/main/CONTRIBUTING.md) has the
