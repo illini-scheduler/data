@@ -11,8 +11,8 @@ illini-scheduler#337.
 
 | Path | What's there |
 | --- | --- |
-| `pipeline/` | Python 3.11+: ingest (`course_explorer.py`, `gpa.py`, `rmp.py`, `availability.py`, `live_seats.py`...), instructor matching (`names.py`), degree and credit data (`degrees.py`, `catalog_import.py`, `ap_credit.py`), `export.py`, and `run.py`, which runs it all. Tests in `pipeline/tests/` |
-| `data/` | Hand-kept data, committed: `degrees/*.yaml`, `ap-credit/`, `ib-credit/`, `test-credit/`, `notes/`, `buildings.csv`, `name_overrides.csv`, `renumbered.csv`, `watch.txt`. Generated, never committed: `illini.db`, `raw/`, `availability/` |
+| `pipeline/` | Python 3.11+: ingest (`course_explorer.py`, `gpa.py`, `rmp.py`...), instructor matching (`names.py`), degree and credit data (`degrees.py`, `catalog_import.py`, `ap_credit.py`), `export.py`, and `run.py`, which runs it all. Tests in `pipeline/tests/` |
+| `data/` | Hand-kept data, committed: `degrees/*.yaml`, `ap-credit/`, `ib-credit/`, `test-credit/`, `notes/`, `buildings.csv`, `name_overrides.csv`, `renumbered.csv`. Generated, never committed: `illini.db`, `raw/` |
 | `fixtures/` | Real data saved from each source for offline tests. Never written by hand ([fixtures/README.md](fixtures/README.md)) |
 | `docs/` | `DEGREE-DATA.md`, `AP-CREDIT.md` and `REDDIT.md`: the hand-kept data formats and the Reddit job. Every exported file and field is documented in the site repository's [docs/API.md](https://github.com/illini-scheduler/illini-scheduler/blob/main/docs/API.md); `tools/api_docs.py` checks the export against it (from `site/`) |
 | `site/` | A shallow clone of the site's repository (`make site`, git ignores it). The pipeline reads `web/lib/terms.ts` and `web/lib/search.ts` from it, and the tests read `docs/API.md`; `SITE_DIR` points elsewhere |
@@ -33,28 +33,58 @@ The export goes to `web/public/data/`, the same path the site's build reads.
 ## Nightly data
 
 `nightly.yml` runs at 09:00 UTC (and by hand, with more minutes for Rate My Professors when its cache is cold). It
-refreshes every source with `make data SOURCE=csv`, runs `make lint` and `make test`, checks `docs/API.md` against the
+refreshes every source with `make data SOURCE=auto`, runs `make lint` and `make test`, checks `docs/API.md` against the
 export (`tools/api_docs.py`) and that the export is whole (`tools/check_export.py`: `meta.json`, `search.json`, and at
 least 95% of the courses the site serves now). Then it force-pushes `web/public/data/` as the one commit on the
 `site-data` branch, with `meta.json` at its root. If any step fails, nothing is published and the site keeps the last
 good data. `data/unmatched.csv` and the export's `meta.json` are kept as the run's `nightly-report` artifact for 30 days.
+
+## Course Explorer
+
+Technology Services, who run Course Explorer, asked on 2026-12-04 that its API (documented at
+https://courses.illinois.edu/cisapp/) be read only between 3am and 7am Central, after its nightly update, with the
+query they named (illini-scheduler#408). So, in `pipeline/course_explorer.py` (#10):
+
+- Each course is one `/schedule/{year}/{term}/{SUBJ}/{NUM}.xml?mode=detail` request.
+- `ApiCrawler` makes at most 4 requests at a time and starts at most 4 a second. It backs off on HTTP 202 and pauses
+  every request for `Retry-After` on 429 or 503.
+- No request is made outside the window (`window_seconds_left`). With `SOURCE=auto`, a term the nightly can't read
+  inside it comes from Wade's mirror instead.
+- `nightly.yml` starts at 09:00 UTC (3am Central in winter, 4am in summer) and `term-watch.yml` at 10:23 UTC.
+
+A nightly reads the current and next term: one term index, one subject list per subject and one page per course,
+about 9,330 requests (2026-fa: 1 + 183 + 4,461; 2027-sp: 1 + 188 + 4,493). Before #9 and #10, `availability.yml`
+read the same ~8,950 course pages from Course Explorer's website every day at 04:17 UTC (10:17pm Central), and
+`live-seats.yml` re-read the busiest courses every 10 minutes, all outside the window.
+
+Final exams come from `/schedule/{year}/{term}/{SUBJ}/{NUM}/finalexam.xml` (#11): `load_finals` reads each course at
+most once every 7 days, at most 1,000 a night, oldest first, and keeps what it read in `data/raw/finals/{term}.json`,
+which `nightly.yml` saves in the Actions cache. A term whose final exams aren't public yet answers 404, so after 3 such
+answers it stops for the night.
 
 ## Automation
 
 | Workflow | When | What |
 | --- | --- | --- |
 | `nightly.yml` | 09:00 UTC, manual | Refreshes every source, checks the export and publishes it to `site-data` (above) |
-| `availability.yml` | Daily 04:17 UTC | Reads every course page of the next and current term (~1 request per second) for seat status, section rows and final exams; force-pushes `data/availability/*.json` to the one-commit `availability` branch |
-| `live-seats.yml` | Scheduled every 10 minutes (GitHub runs it a few times a day) | Re-reads the busiest next-term courses and those on `data/watch.txt` and force-pushes `live.json` to the one-commit `live-seats` branch; the site's Just opened polls it (`meta.json`'s `live_url`) |
-| `term-watch.yml` | Mondays | Opens an issue here with the rollover checklist when Course Explorer publishes a new term |
+| `term-watch.yml` | Mondays, 10:23 UTC | Opens an issue here with the rollover checklist when Course Explorer publishes a new term |
 | `citl-watch.yml` | Mondays | Opens an issue here with the diff when CITL's AP, IB, SAT or ACT tables change |
 | `data-check.yml` | The 10th of January, April, July and October | Opens the quarterly data check issue here |
 | `reddit.yml` | Sundays | r/UIUC course and instructor signal (docs/REDDIT.md), once the Reddit secrets are set |
 | `fetch-data.yml` | Manual | Refreshes `fixtures/` from the live sources and pushes it to `data/refresh-fixtures` for a pull request |
 | `ci.yml` | Every push and pull request | ruff, mypy, pytest; branch names |
 
-`live-seats`, `availability` and `site-data` are one commit each, replaced by their workflow. Never branch from them
-or merge them. They moved here from the site's repository on 2026-11-30 (illini-scheduler#338).
+`site-data` is one commit, replaced by `nightly.yml`. Never branch from it or merge it. It moved here from the site's
+repository on 2026-11-30 (illini-scheduler#338).
+
+## No seat status
+
+Technology Services, who run Course Explorer, asked on 2026-12-04 that outside apps not keep the seat status of
+thousands of sections in sync (illini-scheduler#408, the site's DECISIONS D114). So nothing here reads seat status:
+`live-seats.yml`, `availability.yml` and their code were removed (#9), and their `live-seats` and `availability`
+branches deleted. The export keeps the seat fields in the format, empty: every term's `status_known` is false,
+`seat-events.json` is `[]` and the course feeds have no items. The site's "Check seats now" reads one course's page
+when a student asks (illini-scheduler#410).
 
 ## Rules
 

@@ -4,7 +4,7 @@
 name: Nightly data
 on:
   schedule:
-    - cron: "0 9 * * *" # 09:00 UTC, as the site's refresh ran before the move
+    - cron: "0 9 * * *" # 09:00 UTC: 3am Central in winter, 4am in summer, inside Course Explorer's 3am to 7am window (#10)
   workflow_dispatch:
     inputs:
       rmp_minutes:
@@ -21,7 +21,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 150 # ~9,300 Course Explorer requests at 4 a second, finals, RMP's 20 minutes (#10)
     steps:
       - uses: actions/checkout@v7
       # The pipeline reads web/lib/terms.ts and web/lib/search.ts from the site's repository (pipeline/config.py SITE)
@@ -49,13 +49,18 @@ jobs:
             data/raw/mtd
           key: osm-${{ github.run_id }}
           restore-keys: osm-
-      - name: Seat availability files from the availability branch (availability.yml)
-        run: tools/availability-files.sh fetch
-      - name: Refresh data (Wade's datasets + Course Explorer mirror, seat availability files, RMP)
-        # SOURCE=csv: the live Course Explorer feed answers bursts from GitHub with HTTP 202 (site DECISIONS D11.3)
-        run: RMP_BUDGET_SECONDS=$(( ${RMP_MINUTES:-20} * 60 )) make data SOURCE=csv
+      - name: Restore final-exam state (each course's finalexam.xml is read at most weekly, #11)
+        uses: actions/cache/restore@v6
+        with:
+          path: data/raw/finals
+          key: finals-${{ github.run_id }}
+          restore-keys: finals-
+      - name: Refresh data (Course Explorer API with the mirror as fallback, Wade's datasets, RMP)
+        # SOURCE=auto: the current and next term from the Course Explorer API (mode=detail, #10), read inside the
+        # 3am to 7am Central window Technology Services asked for; if it's busy (HTTP 202 or 429 past the backoff), the
+        # term comes from Wade's mirror instead, as before (site DECISIONS D11.3). No seat status is read (#9).
+        run: RMP_BUDGET_SECONDS=$(( ${RMP_MINUTES:-20} * 60 )) make data SOURCE=auto
         env:
-          AVAILABILITY_MODE: file
           RMP_MINUTES: ${{ inputs.rmp_minutes }} # empty on the schedule: 20 minutes
       - name: Save RMP cache (even if later steps fail)
         if: always()
@@ -63,6 +68,12 @@ jobs:
         with:
           path: data/raw/rmp
           key: rmp-${{ github.run_id }}
+      - name: Save final-exam state (even if later steps fail)
+        if: always()
+        uses: actions/cache/save@v6
+        with:
+          path: data/raw/finals
+          key: finals-${{ github.run_id }}
       - name: Save OpenStreetMap and MTD caches (even if later steps fail)
         if: always()
         uses: actions/cache/save@v6

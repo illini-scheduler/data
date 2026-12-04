@@ -43,7 +43,6 @@ def main(argv: list[str] | None = None) -> int:
     terms = [t.strip() for t in args.terms.split(",") if t.strip()]
 
     from . import (
-        availability,
         buildings,
         course_explorer,
         exam_format,
@@ -108,8 +107,11 @@ def main(argv: list[str] | None = None) -> int:
         src = args.source if term in (CURRENT_TERM, NEXT_TERM) else "csv"
         crawler = None
         if term == WINTER_TERM and not cat_path(term).exists():
-            # about 90 pages: slow enough for the feed that refuses the nightly build's bursts (D11.3)
-            src, crawler = "api", course_explorer.ApiCrawler(concurrency=1, refresh=True)
+            # about 90 pages: slow enough for the feed that refuses the nightly build's bursts (D11.3), and only
+            # inside the 3am to 7am Central read window (#10): outside it the first request raises PastWindow
+            left = course_explorer.window_seconds_left()
+            src, crawler = "api", course_explorer.ApiCrawler(concurrency=1, refresh=True,
+                                                             deadline=time.monotonic() + left)
         try:
             n, used = course_explorer.load_term(conn, term, subjects, src, cat_path(term),
                                                 dates.get(f"course-catalog/data/{term}.csv", ""), crawler)
@@ -122,8 +124,15 @@ def main(argv: list[str] | None = None) -> int:
     conn.commit()
 
     if not args.fixtures:
-        log("seat availability (Course Explorer web pages)")
-        log(f"  {availability.run(conn, [t for t in (CURRENT_TERM, NEXT_TERM) if t in terms], subjects)}")
+        # each course's finalexam.xml at most weekly, inside the 3am to 7am Central window (#11)
+        log("final exams (Course Explorer API)")
+        for term in (CURRENT_TERM, NEXT_TERM):
+            if term not in terms:
+                continue
+            try:
+                log(f"  {course_explorer.load_finals(conn, term, subjects, read=args.source != 'csv')}")
+            except Exception as e:  # noqa: BLE001 - final exams are extra: the site builds without them
+                log(f"  {term}: final exams not read this build ({type(e).__name__}: {e})")
         conn.commit()
 
     log("phase 2: GPA")
