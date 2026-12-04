@@ -118,7 +118,7 @@ def fake_client(api_status=200, changed="2026-10-29T21:14:44Z"):
 def test_collect_and_the_issue():
     c = fake_client()
     rows = dw.collect(c, ROOT, TODAY, token="secret")
-    assert [r.source for r in rows][:3] == ["Site build", "Course Explorer sections and seats", "Wade's GPA dataset"]
+    assert [r.source for r in rows][:3] == ["Site build", "Course Explorer sections", "Wade's GPA dataset"]
     # the token only goes to the GitHub API
     assert all(("authorization" in r.headers) == (r.url.host == "api.github.com") for r in c.seen)
     body = dw.issue_body(rows, TODAY)

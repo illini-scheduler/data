@@ -5,12 +5,12 @@ the network.
 
 | Folder | What | Saved | Made by |
 | --- | --- | --- | --- |
-| `course-explorer/` | Course Explorer API XML: the Spring 2027 schedule index, and CS 124, STAT 107, RHET 105 (Spring 2027) and MATH 221 (Fall 2026, it's fall only) with `mode=cascade` | 2026-11-17 | `python -m pipeline.fetch_fixtures` |
-| `rmp/` | Rate My Professors answers as RMP sent them: the school search, and the teacher searches for "Challen" and "Lewis" | 2026-11-17 | `python -m pipeline.fetch_fixtures` |
+| `course-explorer/` | Course Explorer API XML: the Spring 2027 schedule index; CS 124, STAT 107, RHET 105 (Spring 2027) and MATH 221 (Fall 2026, it's fall only) with `mode=detail` (#10); and the four courses' `finalexam.xml` for Fall 2026, the first term with public final exams (#11) | 2026-12-04 | `python -m pipeline.fetch_fixtures --only course-explorer` |
+| `rmp/` | Rate My Professors answers as RMP sent them: the school search, and the teacher searches for "Challen" and "Lewis" | 2026-11-17 | `python -m pipeline.fetch_fixtures --only rmp` |
 | `course-catalog/`, `gpa/` | Slices of Wade Fagen-Ulmschneider's datasets for the reference courses | 2026-11-04 | `python -m pipeline.make_fixtures` |
 | `osm/campus.json` | OpenStreetMap buildings and places the section data's building names match, with only the tags the locator reads | 2026-11-21 | `python -m pipeline.buildings --save-fixture` |
 | `mtd/google_transit.zip` | MTD's GTFS feed cut to the ILLINI and SILVER routes, September 2026 and the stops in the core of campus, rows unchanged | 2026-11-21 | `python -m pipeline.transit --save-fixture` |
-| `course-explorer-web/` | Course Explorer web pages (sections, seat status, final exams) | 2026-11-16 | saved by hand from the site |
+| `course-explorer-web/` | Course Explorer web pages, no longer read by the pipeline (#9). `finalexam_*.html` is the reference the `finalexam.xml` parser is checked against; the site's tests read a copy of `2026-fa_CS124.html` | 2026-11-16 | saved by hand from the site |
 | `catalog/` | Academic catalog program pages and the undergraduate index (`undergraduate-index.html`, 2026-11-24) for the importer tests | 2026-11-17 | saved by hand from the catalog |
 | `course-pages/` | Official course pages for the materials tests: PHYS 100 and 102 iClicker pages, PHYS 211 required materials (Fall 2026), and ME 200's address, which answers with a department page | 2026-11-27 | `python -m pipeline.materials_text --save-fixtures` |
 | `bundle-parity.json` | Section bundles both test suites must agree on | 2026-11-16, cases added 2026-11-17 | `pipeline/tests` |

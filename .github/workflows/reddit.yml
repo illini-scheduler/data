@@ -57,8 +57,6 @@ jobs:
       - name: Build the course and instructor data the matching needs
         if: steps.cfg.outputs.on == '1'
         run: python -m pipeline.run --source csv --no-rmp --skip-export
-        env:
-          AVAILABILITY_MODE: file
       - name: Collect (new threads; deleted comments dropped)
         if: steps.cfg.outputs.on == '1'
         run: python -m pipeline.reddit collect

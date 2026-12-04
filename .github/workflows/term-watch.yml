@@ -4,7 +4,7 @@
 name: New term check
 on:
   schedule:
-    - cron: "23 15 * * 1" # Mondays
+    - cron: "23 10 * * 1" # Mondays 10:23 UTC, inside Course Explorer's 3am to 7am Central window (#10)
   workflow_dispatch:
 
 permissions:

@@ -6,7 +6,7 @@ SOURCE ?= auto
 PYTEST_ARGS ?=
 SITE_REPO ?= https://github.com/illini-scheduler/illini-scheduler
 
-.PHONY: help site availability-files data data-quick export test lint typecheck clean
+.PHONY: help site data data-quick export test lint typecheck clean
 
 help:
 	@echo "make site        - clone the site's repository into site/ (the pipeline reads web/lib/terms.ts and search.ts)"
@@ -20,14 +20,10 @@ help:
 site:
 	@[ -d site/web/lib ] || git clone -q --depth 1 $(SITE_REPO) site
 
-# The seat availability files come from the `availability` branch; offline, the pipeline reads course pages instead
-availability-files:
-	-bash tools/availability-files.sh fetch
-
-data: site availability-files
+data: site
 	$(PY) -m pipeline.run --subjects $(SUBJECTS) --source $(SOURCE) $(if $(TERMS),--terms $(TERMS),)
 
-data-quick: site availability-files
+data-quick: site
 	$(PY) -m pipeline.run --subjects CS,MATH,STAT,RHET
 
 export:

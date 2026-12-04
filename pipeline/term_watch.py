@@ -101,7 +101,7 @@ def issue_body(new: list[str], current_term: str, next_term: str) -> str:
             "- [ ] AP credit: the table for students entering next year, if CITL has published it (#23)",
             "- [ ] Degree data: the new catalog year, re-running `python -m pipeline.catalog_import` (hand-checked "
             "files are kept)",
-            "- [ ] `data/watch.txt` and `data/renumbered.csv`: drop entries for terms that are over; check the new "
+            "- [ ] `data/renumbered.csv`: drop entries for terms that are over; check the new "
             "catalog for renumbered courses (`python -m pipeline.renumbered --suggest`)",
             "- [ ] Release it: `python -m tools.release bump minor`",
         ]

@@ -2,13 +2,16 @@
 
 Two interchangeable sources produce the same records:
 
-* ``api``  - the public Course Explorer XML API (https://courses.illinois.edu/cisapp/explorer/...).
-             Crawled politely (max 4 concurrent requests, retry with backoff, raw XML cached under
-             data/raw/cis/ so reruns are fast).
+* ``api``  - the public Course Explorer XML API, documented at https://courses.illinois.edu/cisapp/ (served
+             under ``CIS_BASE``). One ``mode=detail`` request per course, the query Technology Services named
+             (#10). Polite: at most 4 requests a second, 4 at a time, backing off on HTTP 202 and 429, and no
+             request after 7am Central (``READ_WINDOW``); raw XML cached under data/raw/cis/ so reruns are fast.
 * ``csv``  - Wade Fagen-Ulmschneider's ``course-catalog`` mirror of the same API (one CSV per term).
              Used when the API host is unreachable (see docs/DECISIONS.md D0.3).
 
-``auto`` tries the API first and falls back to the CSV mirror.
+``auto`` tries the API first, inside the 3am to 7am Central window only, and falls back to the CSV mirror.
+
+Final exams come from the API's ``finalexam.xml`` (#11), each course at most once a week (``load_finals``).
 
 Usage:  python -m pipeline.course_explorer --subjects CS,STAT,MATH [--source auto|api|csv] [--terms 2027-sp]
 """
@@ -20,13 +23,17 @@ import asyncio
 import csv
 import html
 import io
+import json
 import re
 import sqlite3
 import sys
+import time
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from lxml import etree
 
@@ -353,7 +360,8 @@ def _term_from_parents(root: etree._Element) -> str:
 
 
 def parse_course_xml(data: bytes) -> tuple[Course, list[Section]]:
-    """Parse /schedule/{year}/{term}/{SUBJ}/{num}.xml?mode=cascade (course with detailedSections)."""
+    """Parse /schedule/{year}/{term}/{SUBJ}/{num}.xml?mode=detail (course with detailedSections; `mode=cascade` gives
+    the same, cisapi.yaml)."""
     root = etree.fromstring(data)
     subject, number = (root.get("id") or " ").split(" ", 1)
     term = _term_from_parents(root)
@@ -386,6 +394,48 @@ def parse_section_xml(data: bytes) -> Section:
     return parse_section_el(root, term, subject, number)
 
 
+CRN_RE = re.compile(r"^\d{5}$")
+
+
+def parse_final_exams_xml(data: bytes) -> list[dict]:
+    """`/schedule/{year}/{term}/{SUBJ}/{NUM}/finalexam.xml` (#11): one row per section and exam, [{"crn", "code", "date"
+    (YYYY-MM-DD), "start", "end" (minutes), "room", "type"}]. "Conflict" rows are the official make-up slot for
+    students with a conflict; the others are the exam itself. A course with no final exam has no events."""
+    root = etree.fromstring(data)
+    out: list[dict] = []
+    for e in root.iter():
+        if not isinstance(e.tag, str) or etree.QName(e).localname != "finalExamEvent":
+            continue
+        m = re.fullmatch(r"(\d{1,2})/(\d{1,2})/(\d{4})", _text(e, "date"))
+        if not CRN_RE.match(_text(e, "crn")) or not m:
+            continue
+        out.append({"crn": _text(e, "crn"), "code": _text(e, "sectionId"),
+                    "date": f"{m.group(3)}-{int(m.group(1)):02d}-{int(m.group(2)):02d}",
+                    "start": parse_time(_text(e, "startTime")), "end": parse_time(_text(e, "endTime")),
+                    "room": _text(e, "location"), "type": _text(e, "examType")})
+    return out
+
+
+# Technology Services, who run Course Explorer (2026-12-04, illini-scheduler#408): `/schedule/*` is rate limited, the
+# schedule data is updated between midnight and 2am, and reads are best between 3am and 7am Central. So the nightly
+# build reads the API only inside that window and makes no request after it ends (#10).
+CENTRAL = ZoneInfo("America/Chicago")
+READ_WINDOW = (3, 7)  # hours, Central time
+
+
+def window_seconds_left(now: datetime | None = None) -> float:
+    """Seconds left in today's 3am to 7am Central read window; 0 outside it."""
+    here = (now or datetime.now(UTC)).astimezone(CENTRAL)
+    start, end = READ_WINDOW
+    if not start <= here.hour < end:
+        return 0.0
+    return (here.replace(hour=end, minute=0, second=0, microsecond=0) - here).total_seconds()
+
+
+class PastWindow(RuntimeError):
+    """The read window has ended: the request isn't made."""
+
+
 def parse_index_xml(data: bytes, child: str) -> list[tuple[str, str]]:
     """Return (id, text) for children like <subject id='CS'>Computer Science</subject>."""
     root = etree.fromstring(data)
@@ -393,13 +443,30 @@ def parse_index_xml(data: bytes, child: str) -> list[tuple[str, str]]:
 
 
 class ApiCrawler:
-    """Polite Course Explorer crawler: <= 4 concurrent requests, retries with backoff, on-disk cache."""
+    """Polite Course Explorer crawler (#10): at most `concurrency` requests at a time and one starting every `interval`
+    seconds (4 at a time and 4 a second by default), backing off on HTTP 202 (Course Explorer rate limiting, or still
+    generating the page) and pausing every request on 429 or 503 for Retry-After; no request after `deadline`
+    (`time.monotonic()`, the end of the read window). On-disk cache."""
 
-    def __init__(self, cache_dir: Path = RAW / "cis", concurrency: int = 4, refresh: bool = False):
+    def __init__(self, cache_dir: Path = RAW / "cis", concurrency: int = 4, refresh: bool = False,
+                 interval: float = 0.25, deadline: float | None = None):
         self.cache_dir = cache_dir
         self.sem = asyncio.Semaphore(concurrency)
         self.refresh = refresh
+        self.interval = interval
+        self.deadline = deadline
         self.failed: list[tuple[str, str]] = []  # courses whose page couldn't be fetched in the last crawl
+        self.requests = 0  # requests made, for the run's log
+        self._next = 0.0  # when the next request may start
+        self._pause_until = 0.0
+
+    async def _turn(self) -> None:
+        """Wait until this request may start: `interval` after the last one, and after any Retry-After pause."""
+        now = time.monotonic()
+        start = max(now, self._next, self._pause_until)
+        self._next = start + self.interval
+        if start > now:
+            await asyncio.sleep(start - now)
 
     async def get(self, client, path: str) -> bytes:  # type: ignore[no-untyped-def]
         import httpx
@@ -411,9 +478,13 @@ class ApiCrawler:
         last = ""
         attempts = 8
         for attempt in range(attempts):
+            if self.deadline is not None and time.monotonic() > self.deadline:
+                raise PastWindow(f"{path}: past 7am Central, the end of Course Explorer's read window")
             async with self.sem:
+                await self._turn()
                 try:
                     r = await client.get(f"{CIS_BASE}/{path}")
+                    self.requests += 1
                     if r.status_code == 200:
                         cache.parent.mkdir(parents=True, exist_ok=True)
                         cache.write_bytes(r.content)
@@ -421,6 +492,10 @@ class ApiCrawler:
                     if r.status_code == 404:
                         raise FileNotFoundError(path)
                     last = f"HTTP {r.status_code}"
+                    if r.status_code in (429, 503):  # every request waits, not just this one
+                        ra = r.headers.get("Retry-After", "")
+                        pause = min(float(ra), 120.0) if ra.isdigit() else 30.0
+                        self._pause_until = max(self._pause_until, time.monotonic() + pause)
                 except FileNotFoundError:
                     raise
                 except (httpx.TransportError, OSError, TimeoutError):  # network errors: back off and retry
@@ -452,14 +527,14 @@ class ApiCrawler:
             # mirror instead of hammering it with thousands of retries (that got GitHub's runner throttled).
             probe = course_ids[:60]
             first = await asyncio.gather(
-                *(self.get(client, f"schedule/{year}/{season}/{s}/{n}.xml?mode=cascade") for s, n in probe),
+                *(self.get(client, f"schedule/{year}/{season}/{s}/{n}.xml?mode=detail") for s, n in probe),
                 return_exceptions=True,
             )
             bad = sum(1 for r in first if isinstance(r, BaseException) and not isinstance(r, FileNotFoundError))
             if len(probe) >= 20 and bad > 0.3 * len(probe):
                 raise RuntimeError(f"{bad} of the first {len(probe)} course pages not ready; skipping the API crawl")
             rest = await asyncio.gather(
-                *(self.get(client, f"schedule/{year}/{season}/{s}/{n}.xml?mode=cascade") for s, n in course_ids[60:]),
+                *(self.get(client, f"schedule/{year}/{season}/{s}/{n}.xml?mode=detail") for s, n in course_ids[60:]),
                 return_exceptions=True,
             )
             results = list(first) + list(rest)
@@ -469,7 +544,7 @@ class ApiCrawler:
             if retry:
                 await asyncio.sleep(30)
                 again = await asyncio.gather(
-                    *(self.get(client, "schedule/{}/{}/{}/{}.xml?mode=cascade".format(year, season, *course_ids[i]))
+                    *(self.get(client, "schedule/{}/{}/{}/{}.xml?mode=detail".format(year, season, *course_ids[i]))
                       for i in retry),
                     return_exceptions=True,
                 )
@@ -491,6 +566,74 @@ class ApiCrawler:
             courses.append(c)
             sections += secs
         return courses, sections, names
+
+
+    async def crawl_finals(self, term: str, due: list[tuple[str, str]], known: dict[str, dict], now: str) -> int:
+        """Read `finalexam.xml` for the `due` courses into `known` ({"CS 124": {"checked", "rows"}}). Returns how many
+        were read. Course Explorer answers 404 for a term whose final exams aren't public yet (cisapi.yaml), so when
+        the first three answer 404 and no course of the term has an exam yet, it stops there and records nothing."""
+        import httpx
+
+        year, season = term_parts(term)
+
+        async def one(client: httpx.AsyncClient, subj: str, num: str) -> str:
+            try:
+                data = await self.get(client, f"schedule/{year}/{season}/{subj}/{num}/finalexam.xml")
+                rows = parse_final_exams_xml(data)
+                result = "ok"
+            except FileNotFoundError:
+                rows, result = [], "404"
+            except (RuntimeError, OSError, httpx.HTTPError, etree.XMLSyntaxError):  # due again next night
+                return "failed"
+            known[f"{subj} {num}"] = {"checked": now, "rows": rows}
+            return result
+
+        async with httpx.AsyncClient(headers={"User-Agent": USER_AGENT}, timeout=30) as client:
+            probe = await asyncio.gather(*(one(client, s, n) for s, n in due[:3]))
+            if probe and all(r == "404" for r in probe) and not any(v["rows"] for v in known.values()):
+                for s, n in due[:3]:
+                    known.pop(f"{s} {n}", None)
+                return 0
+            rest = await asyncio.gather(*(one(client, s, n) for s, n in due[3:]))
+        return sum(1 for r in [*probe, *rest] if r != "failed")
+
+
+FINALS_DAYS = 7  # final-exam times change rarely: each course is read at most weekly
+FINALS_PER_NIGHT = 1000  # at most this many finalexam.xml requests a run, oldest first: ~4,500 courses take 5 nights
+FINALS_DIR = RAW / "finals"  # {term}.json; the nightly workflow keeps it between runs in the Actions cache
+
+
+def load_finals(conn: sqlite3.Connection, term: str, subjects: set[str] | None, crawler: ApiCrawler | None = None,
+                now: datetime | None = None, state_dir: Path | None = None, read: bool = True) -> str:
+    """Final exams for `term` into `final_exams` (#11): reads `finalexam.xml` for the term's courses last read
+    FINALS_DAYS or more ago (never read first), inside the read window only, then writes every known course's rows.
+    Without a window (or a `crawler`), or with `read` false (`--source csv`), it writes what earlier runs read."""
+    now = now or datetime.now(UTC)
+    path = (state_dir or FINALS_DIR) / f"{term}.json"
+    known: dict[str, dict] = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    ids = [(s, n) for s, n in conn.execute(
+        "SELECT DISTINCT subject, number FROM sections WHERE term=? ORDER BY subject, number", (term,))
+        if not subjects or s in subjects]
+    cutoff = (now - timedelta(days=FINALS_DAYS)).isoformat(timespec="seconds")
+    due = sorted((c for c in ids if known.get(f"{c[0]} {c[1]}", {}).get("checked", "") <= cutoff),
+                 key=lambda c: known.get(f"{c[0]} {c[1]}", {}).get("checked", ""))
+    waiting = len(due)
+    due = due[:FINALS_PER_NIGHT]
+    left = window_seconds_left(now)
+    n_read = 0
+    if read and due and (crawler is not None or left):
+        crawler = crawler or ApiCrawler(refresh=True, deadline=time.monotonic() + left)
+        n_read = asyncio.run(crawler.crawl_finals(term, due, known, now.isoformat(timespec="seconds")))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(known, sort_keys=True, separators=(",", ":")), encoding="utf-8")
+    wanted = {f"{s} {n}" for s, n in ids}
+    rows = [(term, x["crn"], x["date"], x["start"], x["end"], x["room"], x["type"])
+            for key, v in known.items() if key in wanted for x in v["rows"]]
+    conn.execute("DELETE FROM final_exams WHERE term=?", (term,))
+    conn.executemany("INSERT INTO final_exams VALUES (?,?,?,?,?,?,?)", rows)
+    with_exams = sum(1 for key, v in known.items() if key in wanted and v["rows"])
+    later = "" if n_read >= waiting else f", {waiting - n_read} due for a later night"
+    return f"{term}: final exams for {with_exams} courses ({n_read} read now{later})"
 
 
 def discover_terms_api() -> list[str]:
@@ -577,8 +720,13 @@ def load_term(
 ) -> tuple[int, str]:
     """Load one term from the chosen source. Returns (n_sections, source_used). `crawler`: a crawler with other limits
     (the winter term's is one request at a time and doesn't reuse its cache)."""
-    if source in ("api", "auto") and (source == "api" or api_reachable()):
-        crawler = crawler or ApiCrawler()
+    left = window_seconds_left()
+    if source == "auto" and not left:
+        print(f"note: {term}: outside Course Explorer's 3am to 7am Central read window, so the CSV mirror (#10)",
+              file=sys.stderr)
+    elif source in ("api", "auto") and (source == "api" or api_reachable()):
+        # in auto mode, no request after the window ends: the courses not read by then come from the mirror
+        crawler = crawler or ApiCrawler(deadline=time.monotonic() + left if source == "auto" else None)
         try:
             courses, sections, names = asyncio.run(crawler.crawl_term(term, subjects))
         except Exception as e:  # noqa: BLE001 - any crawl failure falls back to the mirror in auto mode
@@ -593,8 +741,7 @@ def load_term(
                 c2, s2 = parse_catalog_csv(catalog_csv, {sj for sj, _ in want})
                 courses += [c for c in c2 if (c.subject, c.number) in want]
                 sections += [x for x in s2 if (x.subject, x.number) in want]
-            from datetime import UTC, datetime
-
+            print(f"{term}: {crawler.requests} Course Explorer requests", file=sys.stderr)
             n = store(conn, term, courses, sections, "cis-api", datetime.now(UTC).isoformat(timespec="seconds"), names)
             return n, "cis-api"
     if catalog_csv is None or not catalog_csv.exists():

@@ -32,8 +32,8 @@ from .transit import export_doc as transit_doc
 
 REPO_URL = "https://github.com/illini-scheduler/illini-scheduler"
 SITE_URL = os.environ.get("SITE_URL", "https://illini-scheduler.github.io/illini-scheduler")
-# Seat changes found between site builds (pipeline/live_seats.py pushes them to this branch every ~10 minutes); the
-# "Just opened" page polls the file from raw.githubusercontent.com, which allows cross-origin reads.
+# live.json is no longer written: seat status isn't tracked (illini-scheduler#408, #9). The field stays in meta.json
+# until a format change removes it (illini-scheduler docs/API.md).
 LIVE_URL = os.environ.get(
     "LIVE_SEATS_URL", "https://raw.githubusercontent.com/illini-scheduler/data/live-seats/live.json")
 RECENT_EVENT_DAYS = 7  # "Just opened" page window
@@ -235,27 +235,19 @@ def run(conn: sqlite3.Connection, out_dir: Path = WEB_DATA, rename: Renamer | No
     for r in conn.execute(f"SELECT * FROM meetings WHERE term IN ({qmarks})", live_terms):
         meet[(r["term"], r["crn"])].append(
             {"d": r["days"], "s": r["start_time"], "e": r["end_time"], "b": r["building"] or "", "r": r["room"] or ""})
-    status_at = {(r[0], r[1]): (r[2], r[3] or "") for r in
-                 conn.execute("SELECT term, crn, checked_at, since FROM availability")}
-    # final exams per section: [date, start, end, type]; "Conflict" rows are the make-up slot (availability.py)
+    # final exams per section: [date, start, end, type]; "Conflict" rows are the make-up slot (finalexam.xml, #11)
     finals: dict[tuple[str, str], list[list]] = defaultdict(list)
     fx_sql = "SELECT term, crn, date, start_time, end_time, type FROM final_exams"
     for r in conn.execute(f"{fx_sql} WHERE term IN ({qmarks}) ORDER BY date, start_time", live_terms):
         finals[(r[0], r[1])].append([r[2], r[3], r[4], r[5]])
-    seat_events: dict[tuple[str, str], list[dict]] = defaultdict(list)
-    all_events: list[dict] = []
-    for r in conn.execute("SELECT term, at, crn, subject, number, code, old, new FROM seat_events ORDER BY at DESC"):
-        ev = {"term": r[0], "at": r[1], "crn": r[2], "s": r[3], "n": r[4], "code": r[5], "old": r[6], "new": r[7]}
-        seat_events[(r[3], r[4])].append(ev)
-        all_events.append(ev)
     for r in conn.execute(f"SELECT * FROM sections WHERE term IN ({qmarks}) ORDER BY section_code", live_terms):
         raws = [p.strip() for p in (r["instructors_raw"] or "").split(";") if p.strip()]
         sections[(r["subject"], r["number"])][r["term"]].append({
             "crn": r["crn"], "code": r["section_code"], "type": r["type"], "type_name": r["type_name"],
             "component": r["component"], "group": r["link_group"], "part": r["part_of_term"] or "1",
-            "status": r["enrollment_status"] or "", "status_code": r["status_code"],
-            "status_at": status_at.get((r["term"], r["crn"]), ("", ""))[0],
-            "status_since": status_at.get((r["term"], r["crn"]), ("", ""))[1],
+            # No seat status (illini-scheduler#408, #9): empty even when the mirror's CSV still has an old one, so
+            # every term's status_known is false. The fields stay until a format change removes them.
+            "status": "", "status_code": r["status_code"], "status_at": "", "status_since": "",
             "credits": r["section_credit_hours"] or "", "title": r["section_title"] or "",
             "text": " ".join(filter(None, (r["section_text"], r["section_notes"]))),
             "meetings": meet.get((r["term"], r["crn"]), []),
@@ -363,7 +355,7 @@ def run(conn: sqlite3.Connection, out_dir: Path = WEB_DATA, rename: Renamer | No
             "terms": term_blocks, "instructors": inst_out, "changes": ch, "biggest_change": biggest,
             "exam_course": exam.get(key, {}).get("*"),
             "notes": notes.get(key, []),
-            "seat_events": seat_events.get(key, [])[:40],
+            "seat_events": [],
             "formerly": formerly(key),
         }
         d = out_dir / "course" / subj
@@ -427,7 +419,7 @@ def run(conn: sqlite3.Connection, out_dir: Path = WEB_DATA, rename: Renamer | No
                                   [display(k, raw) for k, raw in zip(sec["instructors"], sec["instructors_raw"],
                                                                      strict=True)])
                 for by_term in sections.values() for t, secs in by_term.items() for sec in secs}
-    write_seat_feeds(out_dir, all_events, titles, sec_info)
+    write_seat_feeds(out_dir, [], titles, sec_info)
     meta = {
         "format_version": DATA_FORMAT,
         "built_at": meta_rows.get("built_at"), "current_term": CURRENT_TERM, "next_term": NEXT_TERM,
@@ -550,9 +542,9 @@ def section_fields(info: tuple[str, list[str]] | None) -> dict:
 
 def write_seat_feeds(out_dir: Path, events: list[dict], titles: dict[tuple[str, str], str],
                      sec_info: dict[tuple[str, str], tuple[str, list[str]]] | None = None) -> None:
-    """data/seat-events.json (last week, for the "Just opened" page, with each section's type `y` and instructors
-    `i` when known) and an RSS feed per course (data/feeds/{SUBJ}/{NUM}.xml) so students can watch seats in any
-    feed reader."""
+    """data/seat-events.json and an RSS feed per course (data/feeds/{SUBJ}/{NUM}.xml), kept in the format with no
+    events: seat status isn't tracked (illini-scheduler#408, #9), so `events` is empty, the file is [] and the
+    feeds have no items."""
     from datetime import UTC, datetime, timedelta
     from email.utils import format_datetime
     from xml.sax.saxutils import escape
@@ -589,7 +581,8 @@ def write_seat_feeds(out_dir: Path, events: list[dict], titles: dict[tuple[str, 
             '<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel>'
             f"<title>{escape(subj + ' ' + num + ' seat changes · Illini Scheduler')}</title>"
             f"<link>{escape(page)}</link><description>"
-            f"{escape(f'Open/Closed changes for {subj} {num}: {title}. Checked about once a day.')}</description>"
+            f"{escape(f'{subj} {num}: {title}. Seat status is no longer tracked, so this feed has no items.')}"
+            "</description>"
             f"<lastBuildDate>{now}</lastBuildDate>{''.join(items)}</channel></rss>", encoding="utf-8")
 
 
