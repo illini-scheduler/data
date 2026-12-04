@@ -6,7 +6,7 @@ requires-python = ">=3.11"
 dependencies = ["pandas>=3.1.1", "httpx>=0.29.0", "lxml>=5", "pyyaml>=6.0.4"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "hypothesis>=6", "ruff>=0.17.6", "mypy>=1.10", "types-PyYAML", "icalendar>=6"]
+dev = ["pytest>=8", "hypothesis>=6.170.22", "ruff>=0.17.6", "mypy>=1.10", "types-PyYAML", "icalendar>=6"]
 
 [tool.pytest.ini_options]
 testpaths = ["pipeline/tests", "tools"]
