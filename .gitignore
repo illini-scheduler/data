@@ -14,7 +14,6 @@ htmlcov/
 data/raw/
 data/illini.db
 data/illini.db-*
-data/availability/
 # The export (what the site serves) and the checkout of the site's repository (`make site`)
 web/
 site/

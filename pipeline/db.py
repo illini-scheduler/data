@@ -44,15 +44,8 @@ CREATE TABLE IF NOT EXISTS meetings (
 );
 CREATE INDEX IF NOT EXISTS sections_course ON sections(subject, number, term);
 
--- Seat availability (Open / Closed / ...) per section, from the Course Explorer web pages
-CREATE TABLE IF NOT EXISTS availability (
-    term TEXT, crn TEXT, status TEXT, checked_at TEXT, since TEXT,
-    PRIMARY KEY (term, crn)
-);
-CREATE TABLE IF NOT EXISTS seat_events (
-    term TEXT, at TEXT, crn TEXT, subject TEXT, number TEXT, code TEXT, old TEXT, new TEXT
-);
--- Final-exam times per section ("Conflict" = the official make-up slot), from the same web pages
+-- No seat availability: Technology Services asked outside apps not to track it (illini-scheduler#408, #9)
+-- Final-exam times per section ("Conflict" = the official make-up slot), from the Course Explorer API's finalexam.xml
 CREATE TABLE IF NOT EXISTS final_exams (
     term TEXT, crn TEXT, date TEXT, start_time INTEGER, end_time INTEGER, room TEXT, type TEXT
 );
@@ -140,9 +133,6 @@ def connect(path: Path | str = DB_PATH) -> sqlite3.Connection:
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)
-    cols = {r[1] for r in conn.execute("PRAGMA table_info(availability)")}
-    if "since" not in cols:  # databases built before seat history existed
-        conn.execute("ALTER TABLE availability ADD COLUMN since TEXT")
     if "number" not in {r[1] for r in conn.execute("PRAGMA table_info(instructor_aliases)")}:
         # built before per-course links (#12); phase 3 refills the table on every run
         conn.execute("DROP TABLE instructor_aliases")

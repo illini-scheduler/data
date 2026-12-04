@@ -120,7 +120,7 @@ def course_explorer_row(meta: dict[str, Any], today: date) -> Row:
     oldest = min((c for _, c in checked if c), default=None)
     age = _age(oldest, today)
     ok = age is not None and age <= 3
-    return Row("Course Explorer sections and seats", "nightly; busy courses every 10 minutes",
+    return Row("Course Explorer sections", "nightly, 3am to 7am Central",
                f"{', '.join(term_label(t) for t, _ in checked)}, checked {_day(oldest)}", OK if ok else CHECK,
                "" if ok else "sections haven't been re-read for days")
 
@@ -236,8 +236,8 @@ CHECKLIST = [
     "AP and IB tables: is a newer year out on CITL's cutoff tool? (citl-watch.yml should have opened an issue)",
     "Degree requirements: a newer catalog year? Re-run `python -m pipeline.catalog_import` (hand-checked files are "
     "kept) and look over the hand-checked majors (#17)",
-    "`data/renumbered.csv` (`python -m pipeline.renumbered --suggest`), `data/name_overrides.csv` and "
-    "`data/watch.txt`: drop what's over, add what's new",
+    "`data/renumbered.csv` (`python -m pipeline.renumbered --suggest`) and `data/name_overrides.csv`: drop what's "
+    "over, add what's new",
     "Close this issue with a line on what changed",
 ]
 
