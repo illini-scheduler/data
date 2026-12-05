@@ -1,6 +1,5 @@
 import json
 import os
-import time
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -153,12 +152,6 @@ def _t(rid, first, last, dept, n=10, courses=()):
     return rmp.RmpTeacher(rid, first, last, dept, 4.0, 3.0, 50, n, reviews=reviews)
 
 
-def _age(path, days):
-    when = time.time() - days * 86400
-    for f in path.glob("*.json"):
-        os.utime(f, (when, when))
-
-
 def test_any_subject_they_teach_can_vouch_for_the_department():
     # Before, only the alphabetically first subject was checked: CHEM rejected a Computer Science profile.
     zhang = _t("1", "Jing", "Zhang", "Computer Science")
@@ -223,26 +216,47 @@ def test_full_name_search_when_the_surname_fills_a_page(tmp_path):
     assert texts == ["Lee", "amy Lee"]
 
 
-def test_older_answers_are_used_after_the_budget_and_refreshed_before_it(tmp_path):
+def _at(path, when):
+    for f in path.glob("*.json"):
+        os.utime(f, (when.timestamp(), when.timestamp()))
+
+
+def test_semester_start_is_january_or_august():
+    assert rmp.semester_start(datetime(2026, 12, 4, tzinfo=UTC)) == datetime(2026, 8, 1, tzinfo=UTC)
+    assert rmp.semester_start(datetime(2027, 1, 1, tzinfo=UTC)) == datetime(2027, 1, 1, tzinfo=UTC)
+    assert rmp.semester_start(datetime(2027, 7, 31, tzinfo=UTC)) == datetime(2027, 1, 1, tzinfo=UTC)
+
+
+def test_an_answer_is_asked_again_once_a_semester(tmp_path):
     calls = []
     rmp.RmpClient(tmp_path, transport=transport(calls), delay=0).lookup("Challen, G", "CS")
-    _age(tmp_path, 30)  # past CACHE_DAYS, inside STALE_DAYS
-    offline = rmp.RmpClient(tmp_path, enabled=False)  # what the loop switches to once the budget is spent
-    t = offline.lookup("Challen, G", "CS")
-    week_ago = (datetime.now(UTC) - timedelta(days=7)).isoformat()
-    assert t is not None and t.rmp_id == "2327680" and t.fetched_at < week_ago  # the cache's date, not today
+    _at(tmp_path, datetime(2026, 9, 1, tzinfo=UTC))  # read early in the fall semester
     n = len(calls)
-    rmp.RmpClient(tmp_path, transport=transport(calls), delay=0).lookup("Challen, G", "CS")
-    assert len(calls) > n  # with budget left, a 30-day-old answer is asked again
-    _age(tmp_path, 120)  # past STALE_DAYS: too old to show
+    dec = datetime(2026, 12, 4, tzinfo=UTC)  # 3 months later, same semester: not asked again
+    rmp.RmpClient(tmp_path, transport=transport(calls), delay=0, now=dec).lookup("Challen, G", "CS")
+    assert len(calls) == n
+    jan = datetime(2027, 1, 10, tzinfo=UTC)  # spring: with budget left, it's asked again
+    rmp.RmpClient(tmp_path, transport=transport(calls), delay=0, now=jan).lookup("Challen, G", "CS")
+    assert len(calls) > n
+
+
+def test_older_answers_are_used_after_the_budget_until_240_days(tmp_path):
+    rmp.RmpClient(tmp_path, transport=transport([]), delay=0).lookup("Challen, G", "CS")
+    read = datetime(2026, 9, 1, tzinfo=UTC)
+    _at(tmp_path, read)
+    jan = datetime(2027, 1, 10, tzinfo=UTC)  # last semester's answer, the budget spent: still shown
+    t = rmp.RmpClient(tmp_path, enabled=False, now=jan).lookup("Challen, G", "CS")
+    assert t is not None and t.rmp_id == "2327680" and t.fetched_at.startswith("2026-09-01")  # the cache's date
+    late = read + timedelta(days=241)  # past STALE_DAYS: too old to show
     with pytest.raises(rmp.RmpUnavailable):
-        rmp.RmpClient(tmp_path, enabled=False).lookup("Challen, G", "CS")
+        rmp.RmpClient(tmp_path, enabled=False, now=late).lookup("Challen, G", "CS")
 
 
 def test_rmp_failing_mid_run_falls_back_to_older_answers(tmp_path):
     rmp.RmpClient(tmp_path, transport=transport([]), delay=0).lookup("Challen, G", "CS")
-    _age(tmp_path, 10)
-    down = rmp.RmpClient(tmp_path, transport=httpx.MockTransport(lambda r: httpx.Response(503)), delay=0)
+    _at(tmp_path, datetime(2026, 9, 1, tzinfo=UTC))  # last semester's answer, due for a refresh
+    down = rmp.RmpClient(tmp_path, transport=httpx.MockTransport(lambda r: httpx.Response(503)), delay=0,
+                         now=datetime(2027, 1, 10, tzinfo=UTC))
     assert down.lookup("Challen, G", "CS").rmp_id == "2327680"
     assert down.error and "503" in down.error
 
