@@ -21,6 +21,7 @@ import sys
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import urljoin, urlparse
 
 import httpx
 import yaml
@@ -504,6 +505,43 @@ def program_groups(rows: list[dict], section: str, start_index: int, fresh: bool
     return groups
 
 
+MAP_TEXT = re.compile(r"\bmaps?\b", re.I)
+
+
+def course_links(page: str | bytes, url: str) -> dict:
+    """A program page's links to its plan of courses (data#8, illini-scheduler#393), both as the page gives them:
+
+    * ``course_map``: the first link in the program's own tabs whose words name a map ("dynamic and static curricular
+      maps" on Grainger pages), with its address and words as written. Not the footer's Campus Map, not course links.
+    * ``sample_sequence``: the page's Sample Sequence tab, as `url#hash` with a hash from the page's own list of tab
+      hashes (`validhashes`), so the link opens that tab; its label is the tab's words.
+
+    A page without one has no key for it."""
+    doc = lhtml.fromstring(page)
+    out: dict = {}
+    tabs = doc.xpath('//*[substring(@id, string-length(@id) - 12) = "textcontainer"]')
+    for a in (a for t in tabs if not t.get("id", "").startswith("contactinformation") for a in t.iter("a")):
+        href, label = (a.get("href") or "").strip(), norm(a.text_content())
+        if not href or href.startswith(("#", "/search/", "mailto:")) or not MAP_TEXT.search(label):
+            continue
+        full = urljoin(url, href)
+        if urlparse(full).hostname == "map.illinois.edu":  # the footer's Campus Map
+            continue
+        out["course_map"] = {"url": full, "label": label}
+        break
+    seq = doc.xpath('//*[substring(@id, string-length(@id) - 26) = "samplesequencetextcontainer"]')
+    if seq and norm(seq[0].text_content()):
+        tab_id = seq[0].get("id")
+        tab = doc.xpath(f'//a[@aria-controls="{tab_id}"]')
+        valid = re.search(r'validhashes\s*=\s*"([^"]*)"', page.decode("utf-8", "replace") if isinstance(page, bytes)
+                          else page)
+        hashes = valid.group(1).split(",") if valid else []
+        name = tab_id[: -len("container")]
+        if tab and name in hashes:
+            out["sample_sequence"] = {"url": f"{url.split('#')[0]}#{name}", "label": norm(tab[0].text_content())}
+    return out
+
+
 def parse_program(page: str | bytes, url: str, read_on: str) -> dict:
     """One catalog program page -> a degree document (validated by pipeline.degrees.validate)."""
     doc = lhtml.fromstring(page)
@@ -571,7 +609,7 @@ def parse_program(page: str | bytes, url: str, read_on: str) -> dict:
         "id": program_id(url), **({"type": "minor"} if minor else {}), "program": program, "college": college,
         "catalog_year": year.group(1) if year else "", "source": url, "read_on": read_on, "generated": read_on,
         **({"total_hours": hours} if hours else {}), "notes": notes, "double_counting": rules,
-        "groups": groups,
+        **course_links(page, url), "groups": groups,
     }
 
 

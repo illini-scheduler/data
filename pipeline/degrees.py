@@ -48,7 +48,9 @@ RULES = {"all", "n_of", "hours", "manual"}
 KINDS = {"program", "gened"}
 TYPES = {"major", "minor", "certificate"}
 TOP_KEYS = {"id", "type", "program", "college", "catalog_year", "source", "read_on", "total_hours", "notes",
-            "double_counting", "major_overlap", "not_open_to", "groups", "generated"}
+            "double_counting", "major_overlap", "not_open_to", "groups", "generated", "course_map",
+            "sample_sequence"}
+LINK_KEYS = ("course_map", "sample_sequence")  # {url, label}, as the program's catalog page gives them (data#8)
 OVERLAP_KEYS = {"distinct_hours", "distinct_courses", "min_level", "from", "exclude", "minors_too", "quote", "source"}
 NOT_OPEN_KEYS = {"majors", "colleges", "only_majors", "only_colleges", "quote", "source", "caveat"}
 # `majors`/`colleges` close a minor to those programs; `only_majors`/`only_colleges` close it to everyone else (#230)
@@ -100,6 +102,9 @@ class Degree:
     major_overlap: list[dict[str, Any]] = field(default_factory=list)
     # eligibility restrictions copied from the catalog (#230)
     not_open_to: list[dict[str, Any]] = field(default_factory=list)
+    # the program's course map and Sample Sequence tab, as linked on its catalog page (data#8)
+    course_map: dict[str, str] | None = None
+    sample_sequence: dict[str, str] | None = None
 
     def codes(self) -> set[str]:
         """Every course code named in a list, an exclusion or a cap."""
@@ -331,6 +336,14 @@ def validate(doc: Any, name: str = "?") -> Degree:
         if not r.get("quote") or not str(r.get("source", "")).startswith("https://"):
             errs.append(f"{where}: needs the 'quote' it rests on and its 'source' URL")
 
+    for k in LINK_KEYS:
+        link = doc.get(k)
+        if link is None:
+            continue
+        if (not isinstance(link, dict) or set(link) != {"url", "label"} or not str(link["url"]).startswith("https://")
+                or not isinstance(link["label"], str) or not link["label"].strip()):
+            errs.append(f"'{k}' must be {{url: https://..., label: ...}}, or left out")
+
     if errs:
         raise DegreeError(f"{name}:\n  - " + "\n  - ".join(errs))
     return Degree(
@@ -340,6 +353,8 @@ def validate(doc: Any, name: str = "?") -> Degree:
         double_counting=[dict(r) for r in dc], groups=groups,
         generated=str(doc.get("generated") or ""), type=str(doc.get("type") or "major"),
         major_overlap=[dict(r) for r in mo], not_open_to=[dict(r) for r in no],
+        course_map=dict(doc["course_map"]) if doc.get("course_map") else None,
+        sample_sequence=dict(doc["sample_sequence"]) if doc.get("sample_sequence") else None,
     )
 
 
@@ -408,6 +423,7 @@ def to_json(d: Degree, eligible: dict[str, list[str]], courses: dict[str, dict])
         "source": d.source,
         "read_on": d.read_on, "generated": d.generated, "total_hours": d.total_hours, "notes": d.notes,
         "double_counting": d.double_counting, "major_overlap": d.major_overlap, "not_open_to": d.not_open_to,
+        "course_map": d.course_map, "sample_sequence": d.sample_sequence,
         "groups": [{
             "id": g.id, "name": g.name, "section": g.section, "kind": g.kind, "rule": g.rule, "n": g.n,
             "hours": g.hours, "items": g.items, "from": g.selectors,
