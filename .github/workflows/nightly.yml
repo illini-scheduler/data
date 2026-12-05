@@ -4,7 +4,10 @@
 name: Nightly data
 on:
   schedule:
-    - cron: "0 9 * * *" # 09:00 UTC: 3am Central in winter, 4am in summer, inside Course Explorer's 3am to 7am window (#10)
+    # GitHub starts scheduled runs late, sometimes by hours (17:49 UTC on 2026-12-05), so one try an hour across Course
+    # Explorer's 3am to 7am Central window: 08:23 to 11:23 UTC. The gate job reads on the first try with 90 minutes
+    # of the window left and skips the rest once site-data has today's export from the API (tools/nightly_gate.py).
+    - cron: "23 8-11 * * *"
   workflow_dispatch:
     inputs:
       rmp_minutes:
@@ -19,7 +22,22 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    outputs:
+      go: ${{ steps.gate.outputs.go }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.11", cache: pip }
+      - run: pip install -r requirements.txt
+      - name: Read the sources now? (inside the window, not yet published today; always when started by hand)
+        id: gate
+        run: python -m tools.nightly_gate "$GITHUB_EVENT_NAME" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: gate
+    if: needs.gate.outputs.go == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 150 # ~9,300 Course Explorer requests at 4 a second, finals, RMP's 20 minutes (#10)
     steps:
@@ -88,7 +106,7 @@ jobs:
           PYTEST_ARGS: -n auto
       - name: Every exported file and field is in docs/API.md
         run: python -m tools.api_docs web/public/data
-      - name: The export is whole (no fewer than 95% of the courses site-data has now)
+      - name: The export is whole (95% of site-data's courses, and no term from the API replaced by the mirror)
         run: python -m tools.check_export web/public/data
       - name: Unmatched instructors and the export's meta.json, for people to read
         uses: actions/upload-artifact@v7
