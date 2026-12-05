@@ -32,12 +32,16 @@ The export goes to `web/public/data/`, the same path the site's build reads.
 
 ## Nightly data
 
-`nightly.yml` runs at 09:00 UTC (and by hand, with more minutes for Rate My Professors when its cache is cold). It
-refreshes every source with `make data SOURCE=auto`, runs `make lint` and `make test`, checks `docs/API.md` against the
-export (`tools/api_docs.py`) and that the export is whole (`tools/check_export.py`: `meta.json`, `search.json`, and at
-least 95% of the courses the site serves now). Then it force-pushes `web/public/data/` as the one commit on the
-`site-data` branch, with `meta.json` at its root. If any step fails, nothing is published and the site keeps the last
-good data. `data/unmatched.csv` and the export's `meta.json` are kept as the run's `nightly-report` artifact for 30 days.
+`nightly.yml` is scheduled at 08:23, 09:23, 10:23 and 11:23 UTC (and runs by hand, with more minutes for Rate My
+Professors when its cache is cold). GitHub starts scheduled runs late, sometimes by hours, so its first job
+(`tools/nightly_gate.py`) lets a scheduled run read only with at least 90 minutes of Course Explorer's 3am to 7am
+Central window left, and only until `site-data` has that day's export with the next term from the API; the other runs
+stop there and publish nothing. A run started by hand always reads. It refreshes every source with
+`make data SOURCE=auto`, runs `make lint` and `make test`, checks `docs/API.md` against the export
+(`tools/api_docs.py`) and that the export is whole (`tools/check_export.py`: `meta.json`, `search.json`, at least 95%
+of the courses the site serves now, and no current or next term the site has from the API replaced by Wade's mirror).
+Then it force-pushes `web/public/data/` as the one commit on the `site-data` branch, with `meta.json` at its root.
+If any step fails, nothing is published and the site keeps the last good data. `data/unmatched.csv` and the export's `meta.json` are kept as the run's `nightly-report` artifact for 30 days.
 
 ## Course Explorer
 
@@ -50,7 +54,8 @@ query they named (illini-scheduler#408). So, in `pipeline/course_explorer.py` (#
   every request for `Retry-After` on 429 or 503.
 - No request is made outside the window (`window_seconds_left`). With `SOURCE=auto`, a term the nightly can't read
   inside it comes from Wade's mirror instead.
-- `nightly.yml` starts at 09:00 UTC (3am Central in winter, 4am in summer) and `term-watch.yml` at 10:23 UTC.
+- `nightly.yml` tries once an hour from 08:23 to 11:23 UTC and reads on the first try with 90 minutes of the window
+  left ("Nightly data"); `term-watch.yml` starts at 10:23 UTC.
 
 A nightly reads the current and next term: one term index, one subject list per subject and one page per course,
 about 9,330 requests (2026-fa: 1 + 183 + 4,461; 2027-sp: 1 + 188 + 4,493). Before #9 and #10, `availability.yml`
