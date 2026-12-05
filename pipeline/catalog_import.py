@@ -21,7 +21,7 @@ import sys
 import time
 from pathlib import Path
 from typing import Any
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse
 
 import httpx
 import yaml
@@ -525,7 +525,7 @@ def course_links(page: str | bytes, url: str) -> dict:
         if not href or href.startswith(("#", "/search/", "mailto:")) or not MAP_TEXT.search(label):
             continue
         full = urljoin(url, href)
-        if full.startswith("https://map.illinois.edu"):
+        if urlparse(full).hostname == "map.illinois.edu":  # the footer's Campus Map
             continue
         out["course_map"] = {"url": full, "label": label}
         break
