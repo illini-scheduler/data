@@ -236,9 +236,9 @@ def run(conn: sqlite3.Connection, gpa_df: pd.DataFrame, rmp_enabled: bool, tre_p
             client.find_school()
         except RmpUnavailable:
             rmp_ok = False
-    # Time budget per run (RMP_BUDGET_SECONDS, default 20 min) for questions RMP hasn't answered in the last
-    # CACHE_DAYS, in priority order. After it, and if RMP stops answering, cached answers up to STALE_DAYS old are
-    # used, so coverage builds up run by run (D18.2).
+    # Time budget per run (RMP_BUDGET_SECONDS, default 20 min) for questions RMP hasn't answered this semester
+    # (rmp.semester_start), in priority order. After it, and if RMP stops answering, cached answers up to STALE_DAYS
+    # old are used, so coverage builds up run by run (D18.2).
     budget = float(os.environ.get("RMP_BUDGET_SECONDS", "1200"))
     t_start = time.monotonic()
     looked_up = 0

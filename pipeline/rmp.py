@@ -2,7 +2,7 @@
 
 Rules (docs/DECISIONS.md D3.x, D18): look up the UIUC school id through RMP's own school search (never hard-coded),
 max 2 concurrent requests with a 0.5 s delay, a User-Agent naming the project, responses cached in data/raw/rmp/
-(refreshed after 7 days when the run's budget allows, used for up to 90), and only short review snippets
+(refreshed once a semester when the run's budget allows, used for up to 240 days), and only short review snippets
 (<= 200 chars, the 20 newest per instructor) are kept. When RMP can't be reached and nothing is cached the client
 reports "unavailable", so the pipeline still finishes and the UI shows "RMP unavailable".
 """
@@ -28,8 +28,12 @@ GRAPHQL = "https://www.ratemyprofessors.com/graphql"
 # The site's own public client header (base64 "test:test"); not a secret.
 AUTH = "Basic dGVzdDp0ZXN0"
 SCHOOL_NAME = "University of Illinois at Urbana-Champaign"
-CACHE_DAYS = 7     # a cached answer is refreshed after this many days, when the run's time budget allows...
-STALE_DAYS = 90    # ...and used until then, so coverage builds up across nightly runs instead of expiring
+# A cached answer is asked again once a semester: it's fresh while it was fetched in the current half of the year,
+# January to July (spring) or August to December (fall). After the turn, the nightly runs refresh it within their time
+# budget, oldest first...
+SEMESTER_STARTS = (1, 8)  # months a semester's refresh starts: spring in January, fall in August
+STALE_DAYS = 240   # ...and use the older answer meanwhile, up to a semester and a half old, so a missed refresh
+#                    doesn't drop anyone
 SNIPPET_LEN = 200
 MAX_REVIEWS = 20   # every rating one search returns (`ratings(first: 20)`), newest first, each cut to SNIPPET_LEN
 SEARCH_PAGE = 20   # teachers per search (`teachers(first: 20)`); a full page may have cut off the right person
@@ -99,6 +103,12 @@ class RmpTeacher:
     @property
     def url(self) -> str:
         return f"https://www.ratemyprofessors.com/professor/{self.rmp_id}"
+
+
+def semester_start(now: datetime) -> datetime:
+    """When the current semester's refresh began: the latest January 1 or August 1 (UTC) on or before `now`."""
+    month = max(m for m in SEMESTER_STARTS if m <= now.month)
+    return datetime(now.year, month, 1, tzinfo=UTC)
 
 
 def dept_plausible(subject: str, department: str) -> bool:
@@ -240,8 +250,10 @@ def choose_match(name: NameParts, subjects: str | set[str] | frozenset[str], tea
 
 
 class RmpClient:
-    def __init__(self, cache_dir: Path, enabled: bool = True, delay: float = 0.5, transport: Any = None):
+    def __init__(self, cache_dir: Path, enabled: bool = True, delay: float = 0.5, transport: Any = None,
+                 now: datetime | None = None):
         self.cache_dir = cache_dir
+        self.now = now  # the run's clock, for tests; None is the real time
         self.enabled = enabled
         self.delay = delay
         self._sem = threading.Semaphore(2)
@@ -269,10 +281,10 @@ class RmpClient:
         stale_when = ""
         if cache.exists():
             when = datetime.fromtimestamp(cache.stat().st_mtime, UTC)
-            age = datetime.now(UTC) - when
+            now = self.now or datetime.now(UTC)
             cached = dict(json.loads(cache.read_text()))
-            if not cached.get("errors") and age < timedelta(days=STALE_DAYS):
-                if age < timedelta(days=CACHE_DAYS):
+            if not cached.get("errors") and now - when < timedelta(days=STALE_DAYS):
+                if when >= semester_start(now):
                     self.last_fetched = when.isoformat(timespec="seconds")
                     self._memo[cache] = (cached, self.last_fetched)
                     return cached
