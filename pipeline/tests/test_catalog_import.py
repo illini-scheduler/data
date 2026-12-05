@@ -325,3 +325,44 @@ def test_a_requirements_tab_without_degree_in_its_id():
     doc = parse("music-composition-bmus", "https://catalog.illinois.edu/undergraduate/faa/music-composition-bmus/")
     assert doc["id"] == "music-composition-bmus" and doc["total_hours"] == 120
     assert any(g.get("kind") != "gened" for g in doc["groups"])
+
+
+ME = "https://catalog.illinois.edu/undergraduate/engineering/mechanical-engineering-bs/"
+
+
+def test_course_map_and_sample_sequence_links_as_the_page_gives_them():
+    """data#8: a Grainger page links its curricular maps; most program pages have a Sample Sequence tab."""
+    d = parse("computer-science-bs", CS)
+    assert d["course_map"] == {"url": "https://grainger.illinois.edu/academics/undergraduate/majors-and-minors/cs-map",
+                               "label": "dynamic and static curricular maps"}
+    assert d["sample_sequence"] == {"url": CS + "#samplesequencetext", "label": "Sample Sequence"}
+    assert parse("mechanical-engineering-bs", ME)["course_map"]["url"].endswith("/mechanical-map")
+    accy = parse("accountancy-bs", ACCY)  # a sample sequence, no map link
+    assert "course_map" not in accy and accy["sample_sequence"]["url"] == ACCY + "#samplesequencetext"
+
+
+def test_no_link_is_made_up_for_a_page_without_one():
+    page = (FIXTURES / "catalog" / "history-minor.html").read_bytes()
+    assert catalog_import.course_links(page, "https://catalog.illinois.edu/undergraduate/las/minors/history/") == {}
+
+
+def test_the_footers_campus_map_and_course_links_are_not_course_maps():
+    page = (b'<html><body><div id="textcontainer"><a href="/search/?P=GEOG%20379">GEOG 379 Maps</a></div>'
+            b'<footer><a href="https://map.illinois.edu/view">Campus Map</a></footer>'
+            b'<div id="degreerequirementstextcontainer"><a href="https://map.illinois.edu/x">Campus map</a>'
+            b'<a href="/files/ece-map.pdf">ECE course map</a></div></body></html>')
+    assert catalog_import.course_links(page, "https://catalog.illinois.edu/u/ece/") == {
+        "course_map": {"url": "https://catalog.illinois.edu/files/ece-map.pdf", "label": "ECE course map"}}
+
+
+def test_a_link_must_be_https_with_a_label():
+    from pipeline.degrees import DegreeError
+    doc = yaml.safe_load(yaml.safe_dump(parse("accountancy-bs", ACCY)))
+    for bad in ({"url": "http://x.edu/", "label": "Map"}, {"url": "https://x.edu/", "label": ""}, "https://x.edu/",
+                {"url": "https://x.edu/", "label": "Map", "pdf": True}):
+        try:
+            validate({**doc, "course_map": bad}, "accy")
+        except DegreeError as e:
+            assert "course_map" in str(e)
+        else:
+            raise AssertionError(bad)

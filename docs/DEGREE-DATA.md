@@ -26,6 +26,7 @@ degree checklist at `/degree/`.
 | `double_counting` | no | When one course may count toward two requirements (below) |
 | `major_overlap` | no | A minor's coursework that must be distinct from the major (below) |
 | `not_open_to` | no | Catalog-backed major or college eligibility restrictions for minors and certificates (below) |
+| `course_map`, `sample_sequence` | no | Links to the program's plan of courses on its catalog page (below). Left out when the page has none |
 | `groups` | yes | The requirement groups, in catalog order |
 
 A short example, from the hand-checked `finance-data-science.yaml`:
@@ -148,6 +149,30 @@ not_open_to:
 The picker keeps restricted minors visible but disabled for the selected major. A saved/shared selection or later major
 change is retained and shown with the quoted rule and source. The catalog importer preserves `not_open_to` when it
 rewrites a generated file.
+
+## Course map and sample sequence
+
+`pipeline/catalog_import.py` (`course_links`) copies two links from each program page, as the page gives them
+(data#8). Neither is guessed or built from a pattern; a page without one gets no key.
+
+- `course_map`: the first link in the program's own tabs whose words name a map, with its address and words as
+  written. Grainger pages link "dynamic and static curricular maps". The footer's Campus Map and course links don't
+  count.
+- `sample_sequence`: the Sample Sequence tab, as the page URL with the hash the page lists for that tab
+  (`#samplesequencetext`, from its `validhashes`), so the link opens the tab. The label is the tab's name.
+
+```yaml
+course_map:
+  url: https://grainger.illinois.edu/academics/undergraduate/majors-and-minors/cs-map
+  label: dynamic and static curricular maps
+sample_sequence:
+  url: https://catalog.illinois.edu/undergraduate/engineering/computer-science-bs/#samplesequencetext
+  label: Sample Sequence
+```
+
+The degree files get these on the next import. On 2026-12-04 the catalog answered non-browser requests with an AWS
+WAF challenge (HTTP 202, `x-amzn-waf-action: challenge`), so the import couldn't fetch pages, and none of the files has
+the links yet. Saving the pages from a browser into `data/raw/catalog/` and running `--offline` works.
 
 ## Importing every program
 
