@@ -1,14 +1,15 @@
-"""Weekly check for a Course Explorer term after NEXT_TERM, so the term rollover isn't missed (issue #33).
+"""Weekly check that the nightly build has rolled over to the newest term Course Explorer publishes (issue #33).
 
-The current and next term are set by hand in pipeline/fetch.py. Course Explorer publishes the next fall around March and
-the next spring around October; until someone bumps the terms, the site keeps showing the old pair. This reads the two
-newest calendar years from Course Explorer's schedule index and, for each term after NEXT_TERM, the term's own page.
-The index lists terms months before they're published (in November 2026 it already had Summer and Fall 2027, whose
-pages were 404), so a term counts only once its page lists subjects. At most five small requests. When there is one,
-it writes an issue body with the rollover checklist; term-watch.yml opens the issue, and nothing is changed here.
+The nightly build works out the current and next term itself (pipeline/terms.py, site DECISIONS D131): the night
+after Course Explorer publishes a new fall or spring term, the site moves to it. This reads the two newest calendar
+years from Course Explorer's schedule index and, for each fall or spring term after the next term the site serves
+now (its meta.json), the term's own page. The index lists terms months before they're published (in November 2026 it
+already had Summer and Fall 2027, whose pages were 404), so a term counts only once its page lists subjects. When one
+is published and the site still hasn't moved to it, the rollover didn't happen: this writes an issue body saying where
+to look, term-watch.yml opens the issue, and nothing is changed here. Summers and winters need nothing: they follow.
 
-    python -m pipeline.term_watch               # exit 0: nothing newer; exit 10: a newer term is listed
-    python -m pipeline.term_watch --issue F     also write the issue body (Markdown) to F when there is one
+    python -m pipeline.term_watch               # exit 0: the site has the newest term; exit 10: it doesn't
+    python -m pipeline.term_watch --issue F     also write the issue body (Markdown) to F when it doesn't
 """
 
 from __future__ import annotations
@@ -78,66 +79,45 @@ def new_terms(client: Any, next_term: str, wait: float = 20) -> tuple[list[str],
 
 
 def issue_title(new: list[str]) -> str:
-    return f"Course Explorer lists a new term: {term_label(new[-1])}"
+    return f"The site hasn't moved to {term_label(new[-1])}"
 
 
 def issue_body(new: list[str], current_term: str, next_term: str) -> str:
-    regular = [t for t in new if t.endswith(("-fa", "-sp"))]
-    lines = [
-        f"Course Explorer now lists **{', '.join(term_label(t) for t in new)}**, after the site's next term "
-        f"({term_label(next_term)}). Found by `python -m pipeline.term_watch` (term-watch.yml); see #33.",
+    nxt = new[-1]
+    return "\n".join([
+        f"Course Explorer has published **{term_label(nxt)}**, but the site still serves {term_label(current_term)} "
+        f"and {term_label(next_term)}. Found by `python -m pipeline.term_watch` (term-watch.yml); see #33.",
         "",
-    ]
-    if regular:
-        nxt = regular[0]
-        lines += [
-            f"Rollover to current = {term_label(next_term)}, next = {term_label(nxt)} (now {term_label(current_term)} "
-            f"and {term_label(next_term)}):",
-            "",
-            f"- [ ] `pipeline/fetch.py`: `CURRENT_TERM = \"{next_term}\"`, `NEXT_TERM = \"{nxt}\"`, add `\"{nxt}\"` "
-            "to `HISTORY_TERMS` (and drop the oldest regular term so the window stays 8)",
-            f"- [ ] `web/lib/terms.ts`: the Registrar's academic calendar for {term_label(nxt)} (#28)",
-            "- [ ] The GPA dataset: pull the new release if Wade has published one",
-            "- [ ] AP credit: the table for students entering next year, if CITL has published it (#23)",
-            "- [ ] Degree data: the new catalog year, re-running `python -m pipeline.catalog_import` (hand-checked "
-            "files are kept)",
-            "- [ ] `data/renumbered.csv`: drop entries for terms that are over; check the new "
-            "catalog for renumbered courses (`python -m pipeline.renumbered --suggest`)",
-            "- [ ] Release it: `python -m tools.release bump minor`",
-        ]
-    else:
-        lines += [
-            "Only a summer or winter term is new, so there's nothing to roll over yet: the regular rollover comes "
-            "with the next fall or spring term, and this check opens another issue then.",
-        ]
-        summers = [t for t in new if t.endswith("-su")]
-        winters = [t for t in new if t.endswith("-wi")]
-        lines += [""] if summers or winters else []
-        lines += [f"- [ ] `pipeline/fetch.py`: add `\"{t}\"` to `HISTORY_TERMS`, so the site's summer classes show "
-                  f"{term_label(t)} instead of last summer (#35)" for t in summers]
-        lines += [f"- [ ] `pipeline/fetch.py`: `WINTER_TERM = \"{t}\"` and add it to `HISTORY_TERMS`, so the site's "
-                  f"winter classes show {term_label(t)} (#269)" for t in winters]
-    return "\n".join(lines) + "\n"
+        "The nightly build rolls over by itself the night after a new term is published (pipeline/terms.py, site "
+        "DECISIONS D131). If Course Explorer published it in the last day, wait for tonight's run. Otherwise:",
+        "",
+        "- [ ] Open the last Nightly data run and read the **Work out tonight's terms** step: it says why it kept "
+        f"{term_label(next_term)} (Course Explorer couldn't be read, or {term_label(nxt)} isn't in Wade's mirror and "
+        "the run was outside the 3am to 7am Central window)",
+        "- [ ] If a step after it failed, fix that; the next run rolls over",
+        "- [ ] Close this issue once the site shows " + term_label(nxt),
+    ]) + "\n"
 
 
 def main(argv: list[str] | None = None) -> int:
-    from .fetch import CURRENT_TERM, NEXT_TERM
+    from . import terms
 
-    ap = argparse.ArgumentParser(description="Is there a Course Explorer term after NEXT_TERM?")
-    ap.add_argument("--issue", help="write an issue body (Markdown) here when there is")
-    ap.add_argument("--title", help="write the issue title here when there is")
+    ap = argparse.ArgumentParser(description="Has the site moved to the newest published term?")
+    ap.add_argument("--issue", help="write an issue body (Markdown) here when it hasn't")
+    ap.add_argument("--title", help="write the issue title here when it hasn't")
     args = ap.parse_args(argv)
     with httpx.Client(headers={"User-Agent": USER_AGENT}, timeout=20, follow_redirects=True) as client:
-        new, listed = new_terms(client, NEXT_TERM)
-    print(f"The site's next term is {NEXT_TERM}. Listed after it: {', '.join(listed) or 'none'}; "
-          f"published: {', '.join(new) or 'none'}.")
+        served = terms.floor(terms.served_meta(client), terms.defaults())
+        new, listed = new_terms(client, served.next)
+    new = [t for t in new if terms.is_regular(t)]
+    print(f"The site's next term is {served.next}. Listed after it: {', '.join(listed) or 'none'}; "
+          f"published fall or spring: {', '.join(new) or 'none'}.")
     if not new:
-        print("Nothing to roll over.")
+        print("The site has the newest term.")
         return 0
-    print(f"Newer: {', '.join(new)}")
     if args.issue:
         with open(args.issue, "w", encoding="utf-8") as f:
-            f.write(issue_body(new, CURRENT_TERM, NEXT_TERM))
+            f.write(issue_body(new, served.current, served.next))
     if args.title:
         with open(args.title, "w", encoding="utf-8") as f:
             f.write(issue_title(new))

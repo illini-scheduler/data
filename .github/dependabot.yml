@@ -1,16 +1,19 @@
-# Weekly update pull requests, as in the site's repository. Minor and patch updates come as one pull request; a major
-# update comes on its own. Branches start with dependabot/, which CI's branch name check accepts.
+# Monthly update pull requests, as in the site's repository (site DECISIONS D131.4): one for the Python packages and one
+# for the workflows' actions, majors included. Security updates still come when GitHub finds a vulnerability. Branches
+# start with dependabot/, which CI's branch name check accepts.
 version: 2
 updates:
   - package-ecosystem: pip
     directory: "/"
-    schedule: { interval: weekly, day: monday }
+    schedule: { interval: monthly }
+    open-pull-requests-limit: 1
     groups:
-      minor-and-patch:
-        update-types: [minor, patch]
+      all:
+        patterns: ["*"]
   - package-ecosystem: github-actions
     directory: "/"
-    schedule: { interval: weekly, day: monday }
+    schedule: { interval: monthly }
+    open-pull-requests-limit: 1
     groups:
       actions:
         patterns: ["*"]

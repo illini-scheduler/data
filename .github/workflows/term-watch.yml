@@ -1,6 +1,6 @@
-# Weekly check that Course Explorer hasn't published a term after NEXT_TERM (pipeline/term_watch.py, issue #33). The
-# current and next term are set by hand in pipeline/fetch.py; when a newer term is published, this opens one issue with
-# the rollover checklist. It never changes the terms itself.
+# Weekly check that the site has rolled over to the newest term Course Explorer publishes (pipeline/term_watch.py,
+# issue #33). The nightly build rolls over by itself (pipeline/terms.py, site DECISIONS D131); this opens one issue only
+# when a newer fall or spring term is published and the site still hasn't moved to it. It never changes the terms.
 name: New term check
 on:
   schedule:
@@ -20,14 +20,14 @@ jobs:
       - uses: actions/setup-python@v7
         with: { python-version: "3.11", cache: pip }
       - run: pip install -r requirements.txt
-      - name: Look for a published term after NEXT_TERM
+      - name: Is a newer term published than the one the site serves?
         id: check
         run: |
           set +e
           python -m pipeline.term_watch --issue issue.md --title title.txt
           code=$?
           echo "code=$code" >> "$GITHUB_OUTPUT"
-          [ "$code" -eq 0 ] || [ "$code" -eq 10 ] # 10 = a newer term; anything else is an error and fails the job
+          [ "$code" -eq 0 ] || [ "$code" -eq 10 ] # 10 = not rolled over; anything else is an error and fails the job
       - name: Open an issue (unless one for this term is already open)
         if: steps.check.outputs.code == '10'
         env:

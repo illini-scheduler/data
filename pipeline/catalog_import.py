@@ -3,6 +3,8 @@
     python -m pipeline.catalog_import            # fetch (cached in data/raw/catalog, 1 request/s) and write the files
     python -m pipeline.catalog_import --offline  # re-parse the cached pages only
     python -m pipeline.catalog_import --only minors   # just the minors (or --only majors, --only certificates)
+    python -m pipeline.catalog_import --check-year    # exit 10 when the catalog is a newer year than the files
+    python -m pipeline.catalog_import --prune --report F   # the yearly rollover (catalog.yml, site DECISIONS D131)
 
 The catalog lays requirements out as course-list tables. This reads only what the tables state outright: course lists
 ("all of these"), "or" alternatives, "&" pairs taken together, "Select N of the following" and "N hours from". A block
@@ -137,13 +139,13 @@ def certificate_links(page: str | bytes) -> list[tuple[str, str]]:
     return out
 
 
-def certificate_doc(name: str, url: str, today: str) -> dict:
+def certificate_doc(name: str, url: str, today: str, year: str = "2026-2027") -> dict:
     """A certificate as a checklist with one hand-ticked group: its requirements are on the unit's page, not here."""
     words = re.sub(r"[^a-z0-9]+", " ", re.sub(r"\(.*?\)", "", name).lower()).split()  # "(TESL)" isn't in the id
     slug = "-".join(w for w in words if w not in ("of", "and", "the"))
     return {
         "id": f"{slug}-certificate", "type": "certificate", "program": f"{name} Certificate",
-        "college": COLLEGES["las"], "catalog_year": "2026-2027", "source": url, "read_on": today, "generated": today,
+        "college": COLLEGES["las"], "catalog_year": year, "source": url, "read_on": today, "generated": today,
         "notes": ["Undergraduate certificates aren't in the Academic Catalog. The unit's page has the requirements.",
                   "Certificate programs do not appear on the student's official transcript; only courses taken are "
                   "listed. "
@@ -690,20 +692,93 @@ def write(doc: dict, directory: Path = DEGREES_DIR) -> bool:
     return True
 
 
+def index_year(page: bytes | str) -> str | None:
+    """The catalog's year from a page's title ("2027-2028 Course Catalog"), or None."""
+    text = page.decode("utf-8", "replace") if isinstance(page, bytes) else page
+    m = re.search(r"(\d{4}-\d{4}) Course Catalog", text)
+    return m.group(1) if m else None
+
+
+def files(directory: Path = DEGREES_DIR) -> dict[str, dict]:
+    """Each degree file's id -> {program, catalog_year, source, generated}."""
+    out = {}
+    for f in sorted(directory.glob("*.yaml")):
+        doc = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
+        out[f.stem] = {k: str(doc.get(k) or "") for k in ("program", "catalog_year", "source", "generated")}
+    return out
+
+
+def files_year(found: dict[str, dict]) -> str:
+    """The catalog year most generated files come from."""
+    years = [d["catalog_year"] for d in found.values() if d["generated"] and d["catalog_year"]]
+    return max(set(years), key=years.count) if years else ""
+
+
+def prune(before: dict[str, dict], listed: set[str], year: str, directory: Path = DEGREES_DIR) -> list[str]:
+    """Delete generated files from an older catalog whose program the new catalog no longer lists. Hand-checked files
+    are never deleted. Returns the ids deleted."""
+    gone = [i for i, d in before.items()
+            if d["generated"] and d["source"] not in listed and d["catalog_year"] < year
+            and d["source"].startswith(CATALOG)]
+    for i in gone:
+        (directory / f"{i}.yaml").unlink()
+    return gone
+
+
+def report(before: dict[str, dict], after: dict[str, dict], year: str, dropped: list[str], skipped: int) -> str:
+    """The rollover's pull request body: counts, programs added, renamed and dropped, and the hand-checked files."""
+    added = sorted(set(after) - set(before))
+    renamed = sorted(i for i in set(before) & set(after) if before[i]["program"] != after[i]["program"])
+    hand = sorted(i for i, d in after.items() if not d["generated"])
+    def name(i: str, d: dict[str, dict]) -> str:
+        return f"{d[i]['program']} (`{i}`)"
+
+    moved = [f"{before[i]['program']} to {after[i]['program']}" for i in renamed]
+    lines = [
+        f"The Academic Catalog is now **{year}**. `python -m pipeline.catalog_import --prune` re-read every program "
+        "(catalog.yml, site DECISIONS D131; issue #110).",
+        "",
+        f"- Programs: {len(before)} before, {len(after)} after; {skipped} pages couldn't be read and kept their files",
+        f"- Added: {', '.join(name(i, after) for i in added) or 'none'}",
+        f"- Renamed: {', '.join(moved) or 'none'}",
+        f"- Dropped (no longer in the catalog): {', '.join(name(i, before) for i in dropped) or 'none'}",
+        "",
+        "Hand-checked files are never overwritten, so they still show the year they were checked against. Compare each "
+        "with its page, update it, and set `catalog_year`:",
+        "",
+        *[f"- [ ] `{i}`: {after[i]['catalog_year']}, {after[i]['source']}" for i in hand],
+    ]
+    return "\n".join(lines) + "\n"
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--offline", action="store_true", help="only re-parse pages already in data/raw/catalog")
     ap.add_argument("--delay", type=float, default=1.0, help="seconds between requests")
     ap.add_argument("--only", choices=["majors", "minors", "certificates"], help="import just one kind of program")
+    ap.add_argument("--check-year", action="store_true",
+                    help="exit 10 when the catalog is a newer year than the files (nothing is written)")
+    ap.add_argument("--prune", action="store_true",
+                    help="delete generated files from an older catalog whose program it no longer lists")
+    ap.add_argument("--report", help="write the rollover's summary (Markdown) here")
     args = ap.parse_args(argv)
     today = dt.date.today().isoformat()
+    before = files()
+    if args.check_year:
+        with httpx.Client(headers={"User-Agent": USER_AGENT}, timeout=30, follow_redirects=True) as client:
+            year = index_year(client.get(INDEX).raise_for_status().content)
+        have = files_year(before)
+        print(f"catalog {year or 'year not found'}; degree files {have or 'none'}")
+        return 10 if year and year > have else 0
     urls: list[str] = []
     if args.only in (None, "certificates"):
         page = fetch_all([LAS_CERTIFICATES], args.delay, args.offline).get(LAS_CERTIFICATES)
         certs = certificate_links(page) if page else []
         if not certs:
             print("warn: could not read the LAS certificates page; certificates are not updated", file=sys.stderr)
-        n = sum(write(certificate_doc(name, u, today)) for name, u in certs)
+        index_page = fetch_all([INDEX], args.delay, args.offline).get(INDEX)
+        year = (index_year(index_page) if index_page else None) or files_year(before) or "2026-2027"
+        n = sum(write(certificate_doc(name, u, today, year)) for name, u in certs)
         print(f"{len(certs)} certificates: {n} written")
         if args.only:
             return 0
@@ -755,6 +830,18 @@ def main(argv: list[str] | None = None) -> int:
             kept += 1
     print(f"{len(urls)} programs ({sum(map(is_minor, urls))} minors): {written} written, {kept} kept (hand-checked or "
           f"unchanged), {failed} skipped; groups by rule {rules}")
+    year = index_year(index) if args.only is None and index else None
+    dropped: list[str] = []
+    if args.prune and year and args.only is None:
+        if failed > 0.1 * len(urls) or len(urls) < 0.9 * len(before):
+            print(f"not pruning: {failed} of {len(urls)} pages failed, or the catalog lists far fewer programs",
+                  file=sys.stderr)
+        else:
+            dropped = prune(before, set(urls), year)
+            print(f"pruned {len(dropped)} programs the {year} catalog no longer lists")
+    if args.report:
+        Path(args.report).write_text(report(before, files(), year or files_year(files()), dropped, failed),
+                                     encoding="utf-8")
     return 0
 
 

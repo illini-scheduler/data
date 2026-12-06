@@ -73,6 +73,10 @@ jobs:
           path: data/raw/finals
           key: finals-${{ github.run_id }}
           restore-keys: finals-
+      - name: Work out tonight's terms
+        # The newest fall or spring Course Explorer has published is the next term, so the site rolls over by itself
+        # the night after a new term comes out; never back past what the site serves (pipeline/terms.py, site D131)
+        run: python -m pipeline.terms --write data/raw/terms.json
       - name: Refresh data (Course Explorer API with the mirror as fallback, Wade's datasets, RMP)
         # SOURCE=auto: the current and next term from the Course Explorer API (mode=detail, #10), read inside the
         # 3am to 7am Central window Technology Services asked for; if it's busy (HTTP 202 or 429 past the backoff), the
@@ -80,6 +84,7 @@ jobs:
         run: RMP_BUDGET_SECONDS=$(( ${RMP_MINUTES:-20} * 60 )) make data SOURCE=auto
         env:
           RMP_MINUTES: ${{ inputs.rmp_minutes }} # empty on the schedule: 20 minutes
+          ILLINI_TERMS: data/raw/terms.json # the step before's terms (pipeline/fetch.py)
       - name: Save RMP cache (even if later steps fail)
         if: always()
         uses: actions/cache/save@v6

@@ -86,16 +86,19 @@ def test_term_dates():
 };
 '''
     row = dw.term_dates_row(ts, meta())
-    assert row.status == dw.WAITING and row.note.startswith("Spring 2027 dates are estimated")
+    assert row.status == dw.WAITING and row.note.startswith("Spring 2027 dates are the site's estimate")
     row = dw.term_dates_row(ts, meta(current_term="2027-sp", next_term="2027-fa"))
-    assert row.status == dw.CHECK and row.note == "no dates for Fall 2027"
+    assert row.status == dw.WAITING and row.note.startswith("Spring 2027, Fall 2027 dates")
     assert dw.term_dates_row(ts.replace("    estimated: true,\n", ""), meta()).status == dw.OK
+    # read from the Registrar by the nightly (D131): no hand copy needed
+    read = {t: {"start": "x"} for t in ("2027-sp", "2027-fa")}
+    assert dw.term_dates_row("", meta(current_term="2027-sp", next_term="2027-fa", term_dates=read)).status == dw.OK
 
 
 def test_the_repo_files_are_read():
     rows = {r.source: r for r in dw.repo_rows(ROOT, meta(), TODAY)}
     assert set(rows) == {"AP credit", "IB credit", "SAT and ACT credit", "Degree requirements",
-                         "Term dates (web/lib/terms.ts)"}
+                         "Term dates"}
     assert "programs" in rows["Degree requirements"].now and "checked by hand" in rows["Degree requirements"].now
 
 

@@ -5,6 +5,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch: # catalog.yml runs CI on its pull request's branch (a pull request Actions opens starts no run)
 
 permissions:
   contents: read
@@ -36,12 +37,12 @@ jobs:
           PYTEST_ARGS: -n auto
 
   branch-name:
-    if: github.event_name == 'pull_request'
+    if: github.event_name != 'push'
     runs-on: ubuntu-24.04
     steps:
       - name: Branch name is type/short-name
         env:
-          BRANCH: ${{ github.head_ref }}
+          BRANCH: ${{ github.head_ref || github.ref_name }}
         run: |
           # Dependabot names its own branches (dependabot/pip/lxml-gte-6.2.0), as the site's ci.yml allows
           [[ "$BRANCH" =~ ^dependabot/[A-Za-z0-9._/-]+$ ]] && exit 0

@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import time
 from datetime import UTC, datetime
 from pathlib import Path
 
+import httpx
+
 from . import db
-from .config import DATA, RAW
+from .config import DATA, RAW, USER_AGENT
 from .fetch import (
     CURRENT_TERM,
     HISTORY_TERMS,
@@ -51,6 +54,7 @@ def main(argv: list[str] | None = None) -> int:
         instructors,
         materials_text,
         offerings,
+        registrar,
         renumbered,
         transit,
     )
@@ -84,6 +88,8 @@ def main(argv: list[str] | None = None) -> int:
         fetch_wade(terms)
         dates = snapshot_dates()
         cat_path = catalog_path
+        # a summer or winter Wade's mirror doesn't have is left out (the live terms come from the API, D131)
+        terms = [t for t in terms if t in (CURRENT_TERM, NEXT_TERM, WINTER_TERM) or cat_path(t).exists()]
         gpa_path, gened_path = WADE_DIR / "gpa" / "uiuc-gpa-dataset.csv", WADE_DIR / "geneds" / "gened-courses.csv"
         tre_path = WADE_DIR / "teachers-ranked-as-excellent" / "highly-ranked-instructors.csv"
         try:
@@ -185,6 +191,16 @@ def main(argv: list[str] | None = None) -> int:
     else:
         conn.execute("DELETE FROM buildings")
         db.set_meta(conn, "buildings_osm_base", "")
+    conn.commit()
+
+    log("phase 6b: term dates (the Registrar's academic calendars)")
+    if args.fixtures:
+        term_dates = registrar.from_fixtures([CURRENT_TERM, NEXT_TERM])
+    else:
+        with httpx.Client(headers={"User-Agent": USER_AGENT}, timeout=30, follow_redirects=True) as client:
+            term_dates = registrar.run(client, [CURRENT_TERM, NEXT_TERM])
+    db.set_meta(conn, "term_dates", json.dumps(term_dates))
+    log(f"  {', '.join(term_dates) or 'none'} read")
     conn.commit()
 
     log("phase 7: MTD bus timetable")
