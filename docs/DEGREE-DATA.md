@@ -184,8 +184,12 @@ and every minor page on it, one request per second, cached in `data/raw/catalog/
 `--only majors` or `--only minors` limits the run. Minor pages have no gen-ed table; a few keep their course list on the
 Overview tab instead of a Requirements tab, and the importer reads it from there. What it turns into rules, and what it leaves as `manual`, is in
 DECISIONS.md D13.28 and D30. A file whose requirements read the same as before is left alone (date included), so a
-re-import's diff shows only real changes. Run it when a new catalog year is published, then `python -m pipeline.degrees`
-and `make data`.
+re-import's diff shows only real changes. A new catalog year needs nothing by hand (site DECISIONS D131): on the 1st of
+each month `catalog.yml` runs `--check-year`, and once the catalog's title names a newer year it runs the importer with
+`--prune` (generated files for programs the new catalog no longer lists are deleted; never a hand-checked one) and
+`--report`, and opens a pull request listing programs added, renamed and dropped and each hand-checked file to compare
+with its new page, which it merges when CI passes. Hand-checked files keep their own `catalog_year` until someone
+checks them, and the checklist shows each program's year.
 
 ## Adding or checking a program by hand
 

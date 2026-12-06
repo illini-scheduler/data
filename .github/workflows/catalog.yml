@@ -1,0 +1,92 @@
+# The yearly catalog rollover (issue #110, site DECISIONS D131). On the 1st of each month this asks whether
+# catalog.illinois.edu has moved to a new year (usually in summer). When it has, it re-reads every major, minor and
+# certificate with pipeline/catalog_import.py (--prune drops programs the new catalog no longer lists; hand-checked
+# files are never changed), opens a pull request saying what changed and which hand-checked files to compare, runs CI
+# on it and merges it when CI passes, so the next nightly build gives the site the new year's requirements. If Actions
+# can't open pull requests here (Settings > Actions > General), it opens an issue with a link to the branch instead.
+name: Catalog rollover
+on:
+  schedule:
+    - cron: "41 14 1 * *" # the 1st of each month
+  workflow_dispatch:
+
+permissions:
+  contents: write # pushes the data/catalog-<year> branch
+  pull-requests: write
+  issues: write
+  actions: write # starts ci.yml on the branch
+
+concurrency:
+  group: catalog
+  cancel-in-progress: false
+
+jobs:
+  rollover:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90 # about 600 catalog pages at one a second, then CI
+    steps:
+      - uses: actions/checkout@v7
+      # The pipeline reads web/lib/terms.ts and web/lib/search.ts from the site's repository (pipeline/config.py SITE)
+      - uses: actions/checkout@v7
+        with:
+          repository: illini-scheduler/illini-scheduler
+          path: site
+          sparse-checkout: |
+            web/lib
+            docs/API.md
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.11", cache: pip }
+      - run: pip install -r requirements.txt
+      - name: Has the catalog moved to a new year?
+        id: year
+        run: |
+          set +e
+          python -m pipeline.catalog_import --check-year | tee year.txt
+          code=${PIPESTATUS[0]}
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "year=$(grep -oE 'catalog [0-9]{4}-[0-9]{4}' year.txt | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
+          [ "$code" -eq 0 ] || [ "$code" -eq 10 ] # 10 = a newer year; anything else is an error and fails the job
+      - name: Re-read every program
+        if: steps.year.outputs.code == '10'
+        run: python -m pipeline.catalog_import --prune --report report.md
+      - name: The degree files still pass the validator
+        if: steps.year.outputs.code == '10'
+        run: python -m pytest -q pipeline/tests/test_degrees.py
+      - name: Open the pull request, run CI on it and merge it when CI passes
+        if: steps.year.outputs.code == '10'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          YEAR: ${{ steps.year.outputs.year }}
+        run: |
+          BRANCH="data/catalog-$YEAR"
+          TITLE="Degree requirements: the $YEAR catalog"
+          if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null; then
+            echo "$BRANCH already exists: the rollover is under way."; exit 0
+          fi
+          git config user.name "illini-scheduler-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git switch -c "$BRANCH"
+          git add -A data/degrees
+          git commit -qm "$TITLE"
+          git push -q origin "$BRANCH"
+          if ! gh pr create --base main --head "$BRANCH" --title "$TITLE" --body-file report.md; then
+            {
+              echo "Actions can't open pull requests in this repository, so the $YEAR catalog is on [\`$BRANCH\`]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$BRANCH?expand=1): open the pull request from there."
+              echo
+              cat report.md
+            } > issue.md
+            gh issue create --title "$TITLE" --label maintenance --label data-pipeline --body-file issue.md
+            exit 0
+          fi
+          gh workflow run ci.yml --ref "$BRANCH"
+          sha=$(git rev-parse HEAD)
+          for _ in $(seq 1 60); do
+            sleep 30
+            state=$(gh api "repos/$GITHUB_REPOSITORY/commits/$sha/check-runs" \
+              --jq '[.check_runs[] | select(.name == "test")][0] | "\(.status) \(.conclusion)"')
+            case "$state" in
+              "completed success") break ;;
+              completed*) echo "::warning::CI failed on $BRANCH: the pull request stays open for a person"; exit 0 ;;
+            esac
+          done
+          gh pr merge "$BRANCH" --merge --delete-branch || echo "::warning::Not merged: the pull request stays open for a person"

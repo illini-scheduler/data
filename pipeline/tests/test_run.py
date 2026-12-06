@@ -20,8 +20,8 @@ def test_export_only_reuses_the_database_and_fetches_nothing(tmp_path, monkeypat
     assert seen["out"] == tmp_path / "out" and seen["rename"] is not None
 
 
-def test_fetch_skips_the_coming_winter_until_wade_mirrors_it(tmp_path, monkeypatch):
-    """#269: Wade's mirror has no 2027-wi.csv yet; that 404 isn't fatal, but any other missing file is."""
+    """#269, D131: a term Wade's mirror doesn't have (2027-wi.csv) isn't fatal, but a missing dataset is."""
+    """#269, D131: a term Wade's mirror doesn't have (2027-wi.csv) isn't fatal, but a missing dataset is."""
     import httpx
     import pytest
 
@@ -38,5 +38,14 @@ def test_fetch_skips_the_coming_winter_until_wade_mirrors_it(tmp_path, monkeypat
     monkeypatch.setattr(fetch, "record_snapshot_dates", lambda rels: {})
     got = fetch.fetch_wade([fetch.WINTER_TERM])
     assert all("course-catalog" not in str(p) for p in got)
+    # any term the mirror doesn't have is left to the API (current, next, winter) or out of the history (D131) ...
+    assert all("course-catalog" not in str(p) for p in fetch.fetch_wade(["2026-fa", "2027-su"]))
+
+    def gpa_missing(rel, max_age, client):
+        resp = httpx.Response(404, request=httpx.Request("GET", f"https://x/{rel}"))
+        raise httpx.HTTPStatusError("404", request=resp.request, response=resp)
+
+    # ... but a dataset that's gone is still an error
+    monkeypatch.setattr(fetch, "_download", gpa_missing)
     with pytest.raises(httpx.HTTPStatusError):
         fetch.fetch_wade(["2026-fa"])

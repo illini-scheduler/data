@@ -1,0 +1,65 @@
+"""pipeline/registrar.py: term dates read from the Registrar's academic calendars (site DECISIONS D131, #28)."""
+
+import httpx
+
+from pipeline import registrar
+from pipeline.config import FIXTURES
+
+PAGES = FIXTURES / "registrar"
+# What the site's web/lib/terms.ts copied by hand from the same two pages on 2026-11-17
+FALL_2026 = {"start": "2026-08-24", "end": "2026-12-09", "a_end": "2026-10-16", "b_start": "2026-10-19",
+             "breaks": [["2026-09-07", "2026-09-07", "Labor Day"], ["2026-11-21", "2026-11-29", "Fall Break"]]}
+SPRING_2027 = {"start": "2027-01-19", "end": "2027-05-05", "a_end": "2027-03-12", "b_start": "2027-03-22",
+               "breaks": [["2027-03-13", "2027-03-21", "Spring Break"]]}
+
+
+def page(term):
+    return (PAGES / f"{term}.html").read_text(encoding="utf-8")
+
+
+def test_the_index_links_each_term_by_name():
+    pages = registrar.term_pages((PAGES / "index.html").read_text(encoding="utf-8"))
+    assert pages["2026-fa"] == "https://registrar.illinois.edu/fall-2026-academic-calendar/"
+    assert pages["2027-sp"].endswith("/spring-academic-calendar-27/")
+    assert {"2027-wi", "2027-su"} <= set(pages)
+
+
+def test_reads_the_same_dates_as_the_hand_copy():
+    got = registrar.parse(page("2026-fa"), "2026-fa", "u", "2026-12-06")
+    assert {k: got[k] for k in FALL_2026} == FALL_2026 and got["source"] == "u" and got["read_on"] == "2026-12-06"
+    got = registrar.parse(page("2027-sp"), "2027-sp")
+    # spring's "B =" line says 3/15, the Monday before Spring Break; "Classes begin 3/22/2027 after spring break"
+    assert {k: got[k] for k in SPRING_2027} == SPRING_2027
+
+
+def test_a_page_missing_a_date_is_left_out():
+    assert registrar.parse(page("2026-fa").replace("Last day of instruction", "Last day"), "2026-fa") is None
+    assert registrar.parse("<p>nothing</p>", "2026-fa") is None
+
+
+def test_date_rows_and_ranges():
+    rows = registrar.rows(["March 13-21", "Spring Break", "November 30 - December 2", "Two", "lines", "x"], 2027)
+    assert rows == [("2027-03-13", "2027-03-21", "Spring Break"), ("2027-11-30", "2027-12-02", "Two lines x")]
+
+
+def test_run_reads_fall_and_spring_and_skips_what_it_cant_read():
+    index = (PAGES / "index.html").read_text(encoding="utf-8")
+    urls = registrar.term_pages(index)
+
+    def handler(req):
+        url = str(req.url)
+        if url == registrar.INDEX:
+            return httpx.Response(200, text=index)
+        if url == urls["2026-fa"]:
+            return httpx.Response(200, text=page("2026-fa"))
+        return httpx.Response(500)
+
+    got = registrar.run(httpx.Client(transport=httpx.MockTransport(handler)), ["2026-fa", "2027-sp", "2027-su"],
+                        today="2026-12-06")
+    assert list(got) == ["2026-fa"]  # Spring 2027's page failed; summer isn't read
+    down = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(503)))
+    assert registrar.run(down, ["2026-fa"]) == {}
+
+
+def test_offline_drill_reads_the_saved_pages():
+    assert set(registrar.from_fixtures(["2026-fa", "2027-sp", "2027-fa"])) == {"2026-fa", "2027-sp"}

@@ -69,26 +69,13 @@ def test_listed_but_unpublished_terms_dont_count():
     assert listed == ["2027-su", "2027-fa"] and new == []
 
 
-def test_fall_published_asks_for_the_rollover():
+def test_fall_published_but_not_rolled_over_says_where_to_look():
     new, _ = term_watch.new_terms(client(pages_for(False)), "2027-sp", wait=0)
     assert new == ["2027-fa"]  # summer still unpublished
-    assert term_watch.issue_title(new) == "Course Explorer lists a new term: Fall 2027"
+    assert term_watch.issue_title(new) == "The site hasn't moved to Fall 2027"
     body = term_watch.issue_body(new, "2026-fa", "2027-sp")
-    assert 'CURRENT_TERM = "2027-sp"' in body and 'NEXT_TERM = "2027-fa"' in body
-    assert "web/lib/terms.ts" in body and "tools.release bump minor" in body and "#33" in body
-
-
-def test_summer_alone_says_there_is_nothing_to_roll_over_yet():
-    body = term_watch.issue_body(["2027-su"], "2026-fa", "2027-sp")
-    assert "Summer 2027" in body and "nothing to roll over yet" in body and "CURRENT_TERM" not in body
-    assert 'add `"2027-su"` to `HISTORY_TERMS`' in body and "summer classes show" in body  # #35
-    # a later fall gets a different title, so it opens its own issue even while the summer one is open
-    assert term_watch.issue_title(["2027-su"]) != term_watch.issue_title(["2027-su", "2027-fa"])
-
-
-def test_a_new_winter_asks_for_winter_term():
-    body = term_watch.issue_body(["2028-wi"], "2027-fa", "2028-sp")
-    assert "nothing to roll over yet" in body and '`WINTER_TERM = "2028-wi"`' in body  # #269
+    assert "rolls over by itself" in body and "Work out tonight's terms" in body and "#33" in body
+    assert "CURRENT_TERM" not in body and "tools.release" not in body  # nothing to change by hand (D131)
 
 
 def test_retries_a_202_then_gives_up():
@@ -100,6 +87,9 @@ def test_retries_a_202_then_gives_up():
 
 
 def test_main_exit_codes(tmp_path, monkeypatch):
+    from pipeline import terms
+
+    monkeypatch.setattr(terms, "served_meta", lambda c: {"current_term": "2026-fa", "next_term": "2027-sp"})
     for published, code in ((False, 0), (True, term_watch.CHANGED)):
         pages = pages_for(False, fall_published=published)
         monkeypatch.setattr(term_watch.httpx, "Client", lambda *a, pages=pages, **k: client(pages))
@@ -107,4 +97,7 @@ def test_main_exit_codes(tmp_path, monkeypatch):
         assert term_watch.main(["--issue", str(issue), "--title", str(title)]) == code
         assert issue.exists() == (code == term_watch.CHANGED)
         if code:
-            assert title.read_text(encoding="utf-8") == "Course Explorer lists a new term: Fall 2027"
+            assert title.read_text(encoding="utf-8") == "The site hasn't moved to Fall 2027"
+    # once the site serves Fall 2027, the same Course Explorer is nothing to report
+    monkeypatch.setattr(terms, "served_meta", lambda c: {"current_term": "2027-sp", "next_term": "2027-fa"})
+    assert term_watch.main([]) == 0

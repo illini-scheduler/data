@@ -167,7 +167,7 @@ def repo_rows(repo: Path, meta: dict[str, Any], today: date) -> list[Row]:
         yearly_row("AP credit", "by hand; citl-watch.yml checks CITL weekly", ap, today),
         yearly_row("IB credit", "by hand; citl-watch.yml checks CITL weekly", ib, today),
         yearly_row("SAT and ACT credit", "by hand; citl-watch.yml checks CITL weekly", test, today),
-        yearly_row("Degree requirements", "by hand: catalog importer plus hand-checked majors (#17)",
+        yearly_row("Degree requirements", "catalog.yml monthly: catalog importer plus hand-checked majors (#17, D131)",
                    sorted(set(years)), today, f" catalog, {len(years)} programs ({hand} checked by hand)"),
     ]
     if len(set(years)) > 1:
@@ -177,20 +177,21 @@ def repo_rows(repo: Path, meta: dict[str, Any], today: date) -> list[Row]:
 
 
 def term_dates_row(terms_ts: str, meta: dict[str, Any]) -> Row:
-    """The .ics term dates for the current and next term, and whether they're still estimated."""
+    """The current and next term's dates: read from the Registrar each night (meta.json `term_dates`, D131), else the
+    site's hand copy in web/lib/terms.ts, else the site's estimate."""
     entry = re.compile(r'^  "(\d{4}-(?:sp|su|fa|wi))": \{(.*?)^  \},', re.M | re.S)
-    dated = {m.group(1): m.group(2) for m in entry.finditer(terms_ts)}
+    hand = {m.group(1): m.group(2) for m in entry.finditer(terms_ts)
+            if not re.search(r"estimated:\s*true", m.group(2))}
+    read = meta.get("term_dates") or {}
     want = [meta["current_term"], meta["next_term"]]
-    missing = [t for t in want if t not in dated]
-    estimated = [t for t in want if t in dated and re.search(r"estimated:\s*true", dated[t])]
+    estimated = [t for t in want if t not in read and t not in hand]
     note = ""
-    if missing:
-        note = f"no dates for {', '.join(term_label(t) for t in missing)}"
-    elif estimated:
-        note = f"{', '.join(term_label(t) for t in estimated)} dates are estimated: has the Registrar published them?"
-    return Row("Term dates (web/lib/terms.ts)", "by hand from the Registrar's calendar (#28)",
-               ", ".join(term_label(t) for t in want if t in dated) or "none",
-               CHECK if missing else WAITING if estimated else OK, note)
+    if estimated:
+        note = (f"{', '.join(term_label(t) for t in estimated)} dates are the site's estimate: the Registrar hasn't "
+                "published the calendar, or the nightly couldn't read it (pipeline/registrar.py)")
+    return Row("Term dates", "nightly from the Registrar's calendar (pipeline/registrar.py, #28)",
+               ", ".join(term_label(t) for t in want if t not in estimated) or "none",
+               WAITING if estimated else OK, note)
 
 
 def collect(client: Any, repo: Path, today: date, token: str | None = None) -> list[Row]:
@@ -232,10 +233,9 @@ def issue_title(today: date) -> str:
 CHECKLIST = [
     "Spot-check three courses against Course Explorer: sections, times, instructors (#34)",
     "If Wade added a semester: `python -m pipeline.names --report`, and the instructor match rate didn't drop",
-    "Term dates for the next term in `web/lib/terms.ts`, from the Registrar's academic calendar (#28)",
     "AP and IB tables: is a newer year out on CITL's cutoff tool? (citl-watch.yml should have opened an issue)",
-    "Degree requirements: a newer catalog year? Re-run `python -m pipeline.catalog_import` (hand-checked files are "
-    "kept) and look over the hand-checked majors (#17)",
+    "Degree requirements: if `catalog.yml` opened a catalog pull request, compare its hand-checked files with their "
+    "new pages (#17)",
     "`data/renumbered.csv` (`python -m pipeline.renumbered --suggest`) and `data/name_overrides.csv`: drop what's "
     "over, add what's new",
     "Close this issue with a line on what changed",

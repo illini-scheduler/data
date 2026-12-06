@@ -366,3 +366,49 @@ def test_a_link_must_be_https_with_a_label():
             assert "course_map" in str(e)
         else:
             raise AssertionError(bad)
+
+
+# ---- the yearly rollover (catalog.yml, site DECISIONS D131, #110) ------------------------------------------------
+
+
+def _deg(directory, i, year, source, generated=True, program=None):
+    lines = [f"id: {i}", f"program: {program or i.title()}", f"catalog_year: '{year}'", f"source: {source}"]
+    lines += ["generated: '2026-11-24'"] if generated else []
+    (directory / f"{i}.yaml").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def test_the_catalog_year_comes_from_the_index_page():
+    from pipeline.config import FIXTURES
+
+    page = (FIXTURES / "catalog" / "undergraduate-index.html").read_bytes()
+    assert catalog_import.index_year(page) == "2026-2027"
+    assert catalog_import.index_year("<title>2027-2028 Course Catalog</title>") == "2027-2028"
+    assert catalog_import.index_year("nothing") is None
+
+
+def test_prune_drops_only_generated_files_the_new_catalog_no_longer_lists(tmp_path):
+    u = catalog_import.CATALOG + "/undergraduate/x/"
+    _deg(tmp_path, "kept", "2026-2027", u + "kept/")
+    _deg(tmp_path, "gone", "2026-2027", u + "gone/")
+    _deg(tmp_path, "hand", "2026-2027", u + "hand/", generated=False)
+    _deg(tmp_path, "cert", "2026-2027", "https://las.illinois.edu/x")  # not from the catalog
+    before = catalog_import.files(tmp_path)
+    assert catalog_import.files_year(before) == "2026-2027"
+    assert catalog_import.prune(before, {u + "kept/"}, "2027-2028", tmp_path) == ["gone"]
+    assert sorted(p.stem for p in tmp_path.glob("*.yaml")) == ["cert", "hand", "kept"]
+    # the same year again prunes nothing
+    assert catalog_import.prune(catalog_import.files(tmp_path), set(), "2026-2027", tmp_path) == []
+
+
+def test_the_report_lists_counts_changes_and_hand_checked_files(tmp_path):
+    u = catalog_import.CATALOG + "/undergraduate/x/"
+    before = {"a": {"program": "A", "catalog_year": "2026-2027", "source": u, "generated": "1"},
+              "b": {"program": "B", "catalog_year": "2026-2027", "source": u, "generated": "1"},
+              "h": {"program": "H", "catalog_year": "2026-2027", "source": u + "h/", "generated": ""}}
+    after = {"a": {**before["a"], "program": "A2", "catalog_year": "2027-2028"}, "c": {**before["a"], "program": "C"},
+             "h": before["h"]}
+    body = catalog_import.report(before, after, "2027-2028", ["b"], 2)
+    assert "**2027-2028**" in body and "3 before, 3 after; 2 pages" in body
+    assert "Added: C (`c`)" in body and "Renamed: A to A2" in body
+    assert "Dropped (no longer in the catalog): B (`b`)" in body
+    assert f"- [ ] `h`: 2026-2027, {u}h/" in body

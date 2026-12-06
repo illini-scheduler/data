@@ -434,6 +434,7 @@ def run(conn: sqlite3.Connection, out_dir: Path = WEB_DATA, rename: Renamer | No
         "transit_feed_end": meta_rows.get("transit_feed_end") or None,
         "repo_url": REPO_URL, "live_url": LIVE_URL, "n_courses": n_files,
         "history_terms": sorted(terms, key=term_order),
+        "term_dates": json.loads(meta_rows.get("term_dates") or "{}"),
         "score_priors": score_priors(gpa_course.values(), rmp.values()),
         "iclicker_notes": [{"text": n, "url": ICLICKER_GUIDE} for n in ICLICKER_NOTES],
     }

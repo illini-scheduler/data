@@ -7,6 +7,7 @@ wadefagen/datasets) so the UI can say "enrollment status as of <date>".
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
@@ -14,6 +15,7 @@ from pathlib import Path
 
 import httpx
 
+from . import terms as _terms
 from .config import RAW, USER_AGENT, WADE_RAW
 
 WADE_DIR = RAW / "wade"
@@ -25,17 +27,25 @@ STATIC_FILES = [
     "teachers-ranked-as-excellent/highly-ranked-instructors.csv",  # TRE to Summer 2025, ISG FLEX Award after
 ]
 
-# Terms used for offering history (Phase 4): the last 8 regular terms plus summers and winters, and the next term.
-HISTORY_TERMS = [
+# The terms (site DECISIONS D131): worked out each night by pipeline/terms.py from what Course Explorer has published,
+# and read here from the file ILLINI_TERMS names. These defaults are the floor, used without that file (local runs,
+# tests) and never gone back past: there's nothing to change here at a rollover.
+DEFAULT_HISTORY_TERMS = [
     "2022-fa", "2023-sp", "2023-su", "2023-fa", "2024-wi", "2024-sp", "2024-su", "2024-fa", "2025-wi", "2025-sp",
     "2025-su", "2025-fa", "2026-wi", "2026-sp", "2026-su", "2026-fa", "2027-wi", "2027-sp",
 ]
-CURRENT_TERM = "2026-fa"
-NEXT_TERM = "2027-sp"
+DEFAULT_CURRENT_TERM = "2026-fa"
+DEFAULT_NEXT_TERM = "2027-sp"
 # The coming winter session (Winter 2027 runs Dec 18, 2026 to Jan 15, 2027). Wade's mirror adds a winter only after
 # it's over, so this one is read from the Course Explorer API like the current and next term (#269).
-WINTER_TERM = "2027-wi"
+DEFAULT_WINTER_TERM = "2027-wi"
 
+_tonight = _terms.read(os.environ.get("ILLINI_TERMS"))
+# Terms used for offering history (Phase 4): the last 10 fall and spring terms with the summers and winters between
+HISTORY_TERMS = list(_tonight.history) if _tonight else DEFAULT_HISTORY_TERMS
+CURRENT_TERM = _tonight.current if _tonight else DEFAULT_CURRENT_TERM
+NEXT_TERM = _tonight.next if _tonight else DEFAULT_NEXT_TERM
+WINTER_TERM = _tonight.winter if _tonight else DEFAULT_WINTER_TERM
 
 def catalog_path(term: str) -> Path:
     return WADE_DIR / "course-catalog" / "data" / f"{term}.csv"
@@ -63,8 +73,11 @@ def fetch_wade(terms: list[str] | None = None, max_age_hours: float = 20) -> lis
             try:
                 out.append(_download(rel, timedelta(hours=max_age_hours), client))
             except httpx.HTTPStatusError as e:
-                if e.response.status_code == 404 and rel == f"course-catalog/data/{WINTER_TERM}.csv":
-                    continue  # not mirrored yet: read from the API (run.py)
+                if e.response.status_code == 404 and rel.startswith("course-catalog/data/"):
+                    # not mirrored (yet): the current, next and winter term are read from the API (run.py), and a
+                    # missing summer or winter is left out of the history
+                    print(f"note: {rel} isn't in Wade's mirror", file=sys.stderr)
+                    continue
                 if (WADE_DIR / rel).exists():
                     print(f"warn: could not refresh {rel} ({e}); using cached copy", file=sys.stderr)
                     out.append(WADE_DIR / rel)
