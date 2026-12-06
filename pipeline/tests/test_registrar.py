@@ -26,8 +26,10 @@ def test_the_index_links_each_term_by_name():
 
 def test_reads_the_same_dates_as_the_hand_copy():
     got = registrar.parse(page("2026-fa"), "2026-fa", "u", "2026-12-06")
+    assert got is not None
     assert {k: got[k] for k in FALL_2026} == FALL_2026 and got["source"] == "u" and got["read_on"] == "2026-12-06"
     got = registrar.parse(page("2027-sp"), "2027-sp")
+    assert got is not None
     # spring's "B =" line says 3/15, the Monday before Spring Break; "Classes begin 3/22/2027 after spring break"
     assert {k: got[k] for k in SPRING_2027} == SPRING_2027
 
