@@ -196,3 +196,95 @@ def test_load_finals_outside_the_window_reads_nothing(tmp_path, monkeypatch):
     monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: pytest.fail("Course Explorer was asked outside the window"))
     msg = ce.load_finals(conn, "2026-fa", None, now=datetime(2026, 12, 4, 21, tzinfo=UTC), state_dir=tmp_path)
     assert msg.startswith("2026-fa: final exams for 0 courses")
+
+
+def test_the_time_budget_caps_the_window(monkeypatch):
+    monkeypatch.setattr(ce, "window_seconds_left", lambda now=None: 4 * 3600.0)
+    monkeypatch.delenv("CIS_BUDGET_MINUTES", raising=False)
+    assert ce.read_seconds_left() == 4 * 3600
+    monkeypatch.setenv("CIS_BUDGET_MINUTES", "120")
+    monkeypatch.setattr(ce, "_STARTED", time.monotonic() - 20 * 60)  # 20 minutes in: 100 left
+    assert 99 * 60 < ce.read_seconds_left() <= 100 * 60
+    assert 49 * 60 < ce.read_seconds_left(share=2) <= 50 * 60  # the first of two terms takes half
+    monkeypatch.setattr(ce, "_STARTED", time.monotonic() - 3 * 3600)
+    assert ce.read_seconds_left() == 0
+    monkeypatch.setattr(ce, "window_seconds_left", lambda now=None: 0.0)
+    monkeypatch.setattr(ce, "_STARTED", time.monotonic())
+    assert ce.read_seconds_left() == 0  # never past the window
+
+
+def test_queued_requests_stop_at_the_deadline(tmp_path):
+    """Every page of a term is queued at once; the deadline is checked when a request's turn comes, not when it's
+    queued, so none goes out after it (on 2026-12-07 queued first requests went out regardless)."""
+    calls: list[str] = []
+    crawler = ce.ApiCrawler(cache_dir=tmp_path, concurrency=1, interval=0)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        crawler.deadline = time.monotonic() - 1  # the deadline passes during the first request
+        return httpx.Response(200, content=b"<x/>")
+
+    async def go():
+        crawler.deadline = time.monotonic() + 3600
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c:
+            return await asyncio.gather(
+                *(crawler.get(c, f"schedule/2027/spring/CS/{n}.xml?mode=detail") for n in (124, 125, 126)),
+                return_exceptions=True)
+
+    got = asyncio.run(go())
+    assert len(calls) == 1 and got[0] == b"<x/>"
+    assert all(isinstance(r, ce.PastWindow) for r in got[1:])
+
+
+def _spring_server(read: list[str], crawler_box: list, stop_after: int):
+    """CS 124, 125 and 126 listed for 2027-sp; each page is CS 124's detail, and the deadline passes after
+    `stop_after` pages."""
+    term_xml = (XML / "schedule_2027_spring.xml").read_bytes()
+    cs124 = (XML / "2027-sp_CS124_detail.xml").read_bytes()
+    subj = (b'<ns2:subject xmlns:ns2="http://rest.cis.illinois.edu" id="CS"><courses>'
+            b'<course id="124">x</course><course id="125">y</course><course id="126">z</course>'
+            b'</courses></ns2:subject>')
+
+    def handler(request):
+        p = request.url.path
+        if p.endswith("/2027/spring.xml"):
+            return httpx.Response(200, content=term_xml)
+        if p.endswith("/spring/CS.xml"):
+            return httpx.Response(200, content=subj)
+        read.append(p)
+        if len(read) >= stop_after:
+            crawler_box[0].deadline = time.monotonic() - 1
+        return httpx.Response(200, content=cs124)
+    return handler
+
+
+def test_a_crawl_cut_short_keeps_what_it_read_and_fills_the_rest_from_the_mirror(tmp_path, monkeypatch):
+    read: list[str] = []
+    crawler = ce.ApiCrawler(cache_dir=tmp_path, concurrency=1, interval=0, deadline=time.monotonic() + 3600)
+    real_client = httpx.AsyncClient
+    handler = _spring_server(read, [crawler], stop_after=1)
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw))
+    monkeypatch.setattr(ce, "window_seconds_left", lambda now=None: 3600.0)
+    monkeypatch.setattr(ce, "api_reachable", lambda: True)
+    _no_sleep(monkeypatch)
+    conn = db.connect(tmp_path / "t.db")
+    n, used = ce.load_term(conn, "2027-sp", {"CS"}, "auto", FIXTURES / "course-catalog" / "2027-sp.csv",
+                           crawler=crawler)
+    assert used == "cis-api-partial" and n > 0 and len(read) == 1
+    assert sorted(crawler.unread) == [("CS", "125"), ("CS", "126")]
+    assert conn.execute("SELECT source FROM terms WHERE term='2027-sp'").fetchone()[0] == "cis-api-partial"
+
+
+def test_a_crawl_that_reads_everything_is_cis_api(tmp_path, monkeypatch):
+    read: list[str] = []
+    crawler = ce.ApiCrawler(cache_dir=tmp_path, concurrency=1, interval=0, deadline=time.monotonic() + 3600)
+    real_client = httpx.AsyncClient
+    handler = _spring_server(read, [crawler], stop_after=99)
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw))
+    monkeypatch.setattr(ce, "window_seconds_left", lambda now=None: 3600.0)
+    monkeypatch.setattr(ce, "api_reachable", lambda: True)
+    _no_sleep(monkeypatch)
+    conn = db.connect(tmp_path / "t.db")
+    _, used = ce.load_term(conn, "2027-sp", {"CS"}, "auto", FIXTURES / "course-catalog" / "2027-sp.csv",
+                           crawler=crawler)
+    assert used == "cis-api" and len(read) == 3 and crawler.unread == []

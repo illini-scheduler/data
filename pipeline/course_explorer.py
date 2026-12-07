@@ -24,6 +24,7 @@ import csv
 import html
 import io
 import json
+import os
 import re
 import sqlite3
 import sys
@@ -436,6 +437,25 @@ class PastWindow(RuntimeError):
     """The read window has ended: the request isn't made."""
 
 
+# The nightly job is stopped at its timeout-minutes, which can come before the window ends: on 2026-12-07 a 3:05am start
+# was stopped at 5:35am in the middle of the fall term, so nothing was published. CIS_BUDGET_MINUTES (nightly.yml) is
+# how long this process may read Course Explorer in all; what isn't read by then comes from the mirror, and the run
+# still finishes and publishes.
+_STARTED = time.monotonic()
+PROGRESS_SECONDS = 60  # a progress line this often while crawling
+
+
+def read_seconds_left(now: datetime | None = None, share: int = 1) -> float:
+    """Seconds this process may still read Course Explorer: the rest of the window, and with CIS_BUDGET_MINUTES set no
+    more than 1/`share` of what's left of it, so one term leaves time for the ones after it."""
+    left = window_seconds_left(now)
+    minutes = os.environ.get("CIS_BUDGET_MINUTES", "")
+    if minutes:
+        budget = max(0.0, float(minutes) * 60 - (time.monotonic() - _STARTED))
+        left = min(left, budget / max(1, share))
+    return left
+
+
 def parse_index_xml(data: bytes, child: str) -> list[tuple[str, str]]:
     """Return (id, text) for children like <subject id='CS'>Computer Science</subject>."""
     root = etree.fromstring(data)
@@ -457,6 +477,13 @@ class ApiCrawler:
         self.deadline = deadline
         self.failed: list[tuple[str, str]] = []  # courses whose page couldn't be fetched in the last crawl
         self.requests = 0  # requests made, for the run's log
+        self.codes: dict[str, int] = {}  # answers by HTTP status ("error" for network errors), for the log
+        self.paused = 0.0  # seconds every request was held for Retry-After
+        self.unread: list[tuple[str, str]] = []  # courses not read before the deadline: from the mirror instead
+        self.label = ""
+        self.done = 0
+        self.total = 0
+        self._logged = time.monotonic()
         self._next = 0.0  # when the next request may start
         self._pause_until = 0.0
 
@@ -478,13 +505,16 @@ class ApiCrawler:
         last = ""
         attempts = 8
         for attempt in range(attempts):
-            if self.deadline is not None and time.monotonic() > self.deadline:
-                raise PastWindow(f"{path}: past 7am Central, the end of Course Explorer's read window")
             async with self.sem:
                 await self._turn()
+                # checked here, just before the request: every page of a term is queued at once, so a check before
+                # the queue let each one's first request out after the deadline
+                if self.deadline is not None and time.monotonic() > self.deadline:
+                    raise PastWindow(f"{path}: past the end of the read window or the run's time budget")
                 try:
                     r = await client.get(f"{CIS_BASE}/{path}")
                     self.requests += 1
+                    self._count(str(r.status_code))
                     if r.status_code == 200:
                         cache.parent.mkdir(parents=True, exist_ok=True)
                         cache.write_bytes(r.content)
@@ -495,10 +525,13 @@ class ApiCrawler:
                     if r.status_code in (429, 503):  # every request waits, not just this one
                         ra = r.headers.get("Retry-After", "")
                         pause = min(float(ra), 120.0) if ra.isdigit() else 30.0
-                        self._pause_until = max(self._pause_until, time.monotonic() + pause)
+                        until = time.monotonic() + pause
+                        self.paused += max(0.0, until - max(self._pause_until, time.monotonic()))
+                        self._pause_until = max(self._pause_until, until)
                 except FileNotFoundError:
                     raise
                 except (httpx.TransportError, OSError, TimeoutError):  # network errors: back off and retry
+                    self._count("error")
                     if attempt == attempts - 1:
                         raise
             # HTTP 202 = Course Explorer is still generating the page; come back shortly (capped backoff)
@@ -506,13 +539,35 @@ class ApiCrawler:
             delay = min(delay * 2, 15.0)
         raise RuntimeError(f"giving up on {path} ({last})")
 
+    def _count(self, code: str) -> None:
+        self.codes[code] = self.codes.get(code, 0) + 1
+        self.progress()
+
+    def progress(self, force: bool = False) -> None:
+        """A line every PROGRESS_SECONDS while crawling, so a slow night's log says why (2026-12-07's had none)."""
+        now = time.monotonic()
+        if not force and now - self._logged < PROGRESS_SECONDS:
+            return
+        self._logged = now
+        codes = ", ".join(f"{k}: {v}" for k, v in sorted(self.codes.items())) or "none yet"
+        print(f"  {self.label}: {self.done} of {self.total} course pages, {self.requests} requests ({codes}), "
+              f"{self.paused:.0f} s paused for Retry-After", file=sys.stderr, flush=True)
+
     async def crawl_term(
         self, term: str, subjects: set[str] | None
     ) -> tuple[list[Course], list[Section], dict[str, str]]:
         import httpx
 
         year, season = term_parts(term)
+        self.label, self.done, self.total, self.unread = term, 0, 0, []
         async with httpx.AsyncClient(headers={"User-Agent": USER_AGENT}, timeout=30) as client:
+
+            async def page(s: str, n: str) -> bytes:
+                try:
+                    return await self.get(client, f"schedule/{year}/{season}/{s}/{n}.xml?mode=detail")
+                finally:
+                    self.done += 1
+
             subj_index = parse_index_xml(await self.get(client, f"schedule/{year}/{season}.xml"), "subject")
             names = dict(subj_index)
             wanted = [s for s, _ in subj_index if not subjects or s in subjects]
@@ -523,24 +578,20 @@ class ApiCrawler:
                 root = etree.fromstring(subj_xml)
                 subj = root.get("id", "")
                 course_ids += [(subj, e.get("id", "")) for e in root.iter() if etree.QName(e).localname == "course"]
+            self.total = len(course_ids)
             # Probe first: if Course Explorer is still generating most pages (HTTP 202), stop early and use the
             # mirror instead of hammering it with thousands of retries (that got GitHub's runner throttled).
             probe = course_ids[:60]
-            first = await asyncio.gather(
-                *(self.get(client, f"schedule/{year}/{season}/{s}/{n}.xml?mode=detail") for s, n in probe),
-                return_exceptions=True,
-            )
-            bad = sum(1 for r in first if isinstance(r, BaseException) and not isinstance(r, FileNotFoundError))
+            first = await asyncio.gather(*(page(s, n) for s, n in probe), return_exceptions=True)
+            skip = (FileNotFoundError, PastWindow)
+            bad = sum(1 for r in first if isinstance(r, BaseException) and not isinstance(r, skip))
             if len(probe) >= 20 and bad > 0.3 * len(probe):
                 raise RuntimeError(f"{bad} of the first {len(probe)} course pages not ready; skipping the API crawl")
-            rest = await asyncio.gather(
-                *(self.get(client, f"schedule/{year}/{season}/{s}/{n}.xml?mode=detail") for s, n in course_ids[60:]),
-                return_exceptions=True,
-            )
+            rest = await asyncio.gather(*(page(s, n) for s, n in course_ids[60:]), return_exceptions=True)
             results = list(first) + list(rest)
             # second pass for pages that weren't ready (HTTP 202) or failed transiently
             retry = [i for i, r in enumerate(results)
-                     if isinstance(r, BaseException) and not isinstance(r, FileNotFoundError)]
+                     if isinstance(r, BaseException) and not isinstance(r, (FileNotFoundError, PastWindow))]
             if retry:
                 await asyncio.sleep(30)
                 again = await asyncio.gather(
@@ -550,11 +601,21 @@ class ApiCrawler:
                 )
                 for i, r in zip(retry, again, strict=True):
                     results[i] = r
+        # not read before the deadline: those courses come from the mirror, and what was read is kept
+        unread = [cid for cid, r in zip(course_ids, results, strict=True) if isinstance(r, PastWindow)]
         failed = [(cid, r) for cid, r in zip(course_ids, results, strict=True)
-                  if isinstance(r, BaseException) and not isinstance(r, FileNotFoundError)]
-        self.failed = [cid for cid, _ in failed]
-        if len(failed) > max(10, 0.1 * len(course_ids)):
-            raise RuntimeError(f"{len(failed)} of {len(course_ids)} course pages failed, e.g. {failed[0][1]}")
+                  if isinstance(r, BaseException) and not isinstance(r, (FileNotFoundError, PastWindow))]
+        self.progress(force=True)
+        tried = len(course_ids) - len(unread)
+        if course_ids and not tried:
+            raise PastWindow(f"{term}: the read window or time budget ended before any course page was read")
+        if len(failed) > max(10, 0.1 * tried):
+            raise RuntimeError(f"{len(failed)} of {tried} course pages failed, e.g. {failed[0][1]}")
+        self.failed = [cid for cid, _ in failed] + unread
+        self.unread = unread
+        if unread:
+            print(f"warn: {term}: the time budget ended with {len(unread)} of {len(course_ids)} course pages unread; "
+                  "those courses come from the mirror", file=sys.stderr)
         for cid, err in failed[:10]:
             print(f"warn: {cid[0]} {cid[1]} ({term}) not fetched: {err}", file=sys.stderr)
         courses, sections = [], []
@@ -619,7 +680,7 @@ def load_finals(conn: sqlite3.Connection, term: str, subjects: set[str] | None, 
                  key=lambda c: known.get(f"{c[0]} {c[1]}", {}).get("checked", ""))
     waiting = len(due)
     due = due[:FINALS_PER_NIGHT]
-    left = window_seconds_left(now)
+    left = read_seconds_left(now)
     n_read = 0
     if read and due and (crawler is not None or left):
         crawler = crawler or ApiCrawler(refresh=True, deadline=time.monotonic() + left)
@@ -716,14 +777,16 @@ def insert_sections(conn: sqlite3.Connection, term: str, sections: Iterable[Sect
 
 def load_term(
     conn: sqlite3.Connection, term: str, subjects: set[str] | None, source: str = "auto",
-    catalog_csv: Path | None = None, checked_at: str = "", crawler: ApiCrawler | None = None,
+    catalog_csv: Path | None = None, checked_at: str = "", crawler: ApiCrawler | None = None, share: int = 1,
 ) -> tuple[int, str]:
     """Load one term from the chosen source. Returns (n_sections, source_used). `crawler`: a crawler with other limits
-    (the winter term's is one request at a time and doesn't reuse its cache)."""
-    left = window_seconds_left()
+    (the winter term's is one request at a time and doesn't reuse its cache). `share`: this term and the ones still to
+    read after it split what's left of the time budget (read_seconds_left)."""
+    left = read_seconds_left(share=share)
     if source == "auto" and not left:
-        print(f"note: {term}: outside Course Explorer's 3am to 7am Central read window, so the CSV mirror (#10)",
-              file=sys.stderr)
+        why = "outside Course Explorer's 3am to 7am Central read window" if not window_seconds_left() else \
+            "the run's Course Explorer time budget is used up"
+        print(f"note: {term}: {why}, so the CSV mirror (#10)", file=sys.stderr)
     elif source in ("api", "auto") and (source == "api" or api_reachable()):
         # in auto mode, no request after the window ends: the courses not read by then come from the mirror
         crawler = crawler or ApiCrawler(deadline=time.monotonic() + left if source == "auto" else None)
@@ -742,8 +805,11 @@ def load_term(
                 courses += [c for c in c2 if (c.subject, c.number) in want]
                 sections += [x for x in s2 if (x.subject, x.number) in want]
             print(f"{term}: {crawler.requests} Course Explorer requests", file=sys.stderr)
-            n = store(conn, term, courses, sections, "cis-api", datetime.now(UTC).isoformat(timespec="seconds"), names)
-            return n, "cis-api"
+            # part read before the time budget ended, the rest from the mirror: not "cis-api", so the site's notice,
+            # the status check and check_export treat it as not wholly from the API
+            used = "cis-api-partial" if crawler.unread else "cis-api"
+            n = store(conn, term, courses, sections, used, datetime.now(UTC).isoformat(timespec="seconds"), names)
+            return n, used
     if catalog_csv is None or not catalog_csv.exists():
         raise FileNotFoundError(f"no CSV mirror for {term}: {catalog_csv}")
     courses, sections = parse_catalog_csv(catalog_csv, subjects)

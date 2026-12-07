@@ -109,18 +109,22 @@ def main(argv: list[str] | None = None) -> int:
     db.set_meta(conn, "subjects", args.subjects)
 
     log("phase 1: Course Explorer")
+    # the terms read from the API split the time budget (CIS_BUDGET_MINUTES): each takes at most its share of what's
+    # left, and what it doesn't use passes to the next
+    from_api = [t for t in terms if t in (CURRENT_TERM, NEXT_TERM) or t == WINTER_TERM]
     for term in terms:
         src = args.source if term in (CURRENT_TERM, NEXT_TERM) else "csv"
+        share = len(from_api) - from_api.index(term) if term in from_api else 1
         crawler = None
         if term == WINTER_TERM and not cat_path(term).exists():
             # about 90 pages: slow enough for the feed that refuses the nightly build's bursts (D11.3), and only
             # inside the 3am to 7am Central read window (#10): outside it the first request raises PastWindow
-            left = course_explorer.window_seconds_left()
+            left = course_explorer.read_seconds_left()
             src, crawler = "api", course_explorer.ApiCrawler(concurrency=1, refresh=True,
                                                              deadline=time.monotonic() + left)
         try:
             n, used = course_explorer.load_term(conn, term, subjects, src, cat_path(term),
-                                                dates.get(f"course-catalog/data/{term}.csv", ""), crawler)
+                                                dates.get(f"course-catalog/data/{term}.csv", ""), crawler, share=share)
         except Exception as e:  # noqa: BLE001 - the coming winter is extra: the site builds without it
             if term != WINTER_TERM:
                 raise

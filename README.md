@@ -52,8 +52,16 @@ query they named (illini-scheduler#408). So, in `pipeline/course_explorer.py` (#
 - Each course is one `/schedule/{year}/{term}/{SUBJ}/{NUM}.xml?mode=detail` request.
 - `ApiCrawler` makes at most 4 requests at a time and starts at most 4 a second. It backs off on HTTP 202 and pauses
   every request for `Retry-After` on 429 or 503.
-- No request is made outside the window (`window_seconds_left`). With `SOURCE=auto`, a term the nightly can't read
-  inside it comes from Wade's mirror instead.
+- No request is made outside the window (`window_seconds_left`), checked when each request's turn comes. With
+  `SOURCE=auto`, a term the nightly can't read inside it comes from Wade's mirror instead.
+- The nightly reads for at most `CIS_BUDGET_MINUTES` (120) in all, inside a 200-minute job, so it always finishes
+  and publishes (`read_seconds_left`). The current, next and winter terms split what's left, and what one doesn't use
+  passes to the next. Pages read before the budget ends are kept and only the unread courses come from the mirror;
+  such a term is labelled `cis-api-partial`, which the site, its status check and `tools/check_export.py` treat as not
+  wholly from the API. On 2026-12-07 there was no budget: the 150-minute job was stopped at 5:35am in the middle of
+  the fall term and nothing was published.
+- Every 60 seconds the crawl logs its progress: pages read, requests, answers by HTTP status and time paused for
+  `Retry-After`.
 - `nightly.yml` tries once an hour from 08:23 to 11:23 UTC and reads on the first try with 90 minutes of the window
   left ("Nightly data"); `term-watch.yml` starts at 10:23 UTC.
 
