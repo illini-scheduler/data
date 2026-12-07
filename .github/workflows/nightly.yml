@@ -39,7 +39,9 @@ jobs:
     needs: gate
     if: needs.gate.outputs.go == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 150 # ~9,300 Course Explorer requests at 4 a second, finals, RMP's 20 minutes (#10)
+    # Course Explorer's reads stop at CIS_BUDGET_MINUTES (below), RMP at 20 minutes, and the rest takes about 15, so the
+    # job always finishes and publishes. With 150 minutes and no budget, 2026-12-07's run was stopped mid-crawl (#10).
+    timeout-minutes: 200
     steps:
       - uses: actions/checkout@v7
       # The pipeline reads web/lib/terms.ts and web/lib/search.ts from the site's repository (pipeline/config.py SITE)
@@ -84,6 +86,9 @@ jobs:
         run: RMP_BUDGET_SECONDS=$(( ${RMP_MINUTES:-20} * 60 )) make data SOURCE=auto
         env:
           RMP_MINUTES: ${{ inputs.rmp_minutes }} # empty on the schedule: 20 minutes
+          # all of tonight's Course Explorer reads (terms, then finals); pages not read by then come from the mirror,
+          # and a term read in part is labelled cis-api-partial (pipeline/course_explorer.py read_seconds_left)
+          CIS_BUDGET_MINUTES: "120"
           ILLINI_TERMS: data/raw/terms.json # the step before's terms (pipeline/fetch.py)
       - name: Save RMP cache (even if later steps fail)
         if: always()

@@ -15,7 +15,7 @@ CREATE TABLE IF NOT EXISTS terms (
     term TEXT PRIMARY KEY,          -- '2027-sp'
     year INTEGER, season TEXT,      -- 'spring' | 'summer' | 'fall' | 'winter'
     label TEXT,                     -- 'Spring 2027'
-    source TEXT,                    -- 'cis-api' | 'wade-course-catalog'
+    source TEXT,                    -- 'cis-api' | 'cis-api-partial' | 'wade-course-catalog'
     checked_at TEXT                 -- when the source snapshot was taken (ISO 8601)
 );
 CREATE TABLE IF NOT EXISTS subjects (subject TEXT PRIMARY KEY, name TEXT);
