@@ -131,7 +131,7 @@ jobs:
         with:
           name: site-data
           path: web/public/data
-          retention-days: 1
+          retention-days: 7 # if publish fails, "Re-run failed jobs" publishes this export again without a new read
 
   # The ruleset covers every branch and blocks force pushes, so the job's token can't replace site-data. A write
   # deploy key (titled nightly.yml) can: SITE_DATA_DEPLOY_KEY is a secret of the site-data environment (deployments
