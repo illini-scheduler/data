@@ -40,7 +40,10 @@ stop there and publish nothing. A run started by hand always reads. It refreshes
 `make data SOURCE=auto`, runs `make lint` and `make test`, checks `docs/API.md` against the export
 (`tools/api_docs.py`) and that the export is whole (`tools/check_export.py`: `meta.json`, `search.json`, at least 95%
 of the courses the site serves now, and no current or next term the site has from the API replaced by Wade's mirror).
-Then it force-pushes `web/public/data/` as the one commit on the `site-data` branch, with `meta.json` at its root.
+Then its `publish` job force-pushes `web/public/data/` as the one commit on the `site-data` branch, with `meta.json` at
+its root. The ruleset blocks force pushes on every branch, so it pushes with a write deploy key titled `nightly.yml`,
+the secret `SITE_DATA_DEPLOY_KEY` of the `site-data` environment (deployments from `main` only), as the site's
+`status.yml` and `release.yml` do (site DECISIONS D140, D145).
 If any step fails, nothing is published and the site keeps the last good data. `data/unmatched.csv` and the export's `meta.json` are kept as the run's `nightly-report` artifact for 30 days.
 
 ## Course Explorer

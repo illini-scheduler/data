@@ -15,7 +15,7 @@ on:
         default: "20"
 
 permissions:
-  contents: write # force-pushes site-data
+  contents: read # the publish job pushes site-data with a deploy key, not this token
 
 concurrency:
   group: nightly
@@ -126,16 +126,39 @@ jobs:
             data/unmatched.csv
             web/public/data/meta.json
           retention-days: 30
+      - name: The checked export, for the publish job
+        uses: actions/upload-artifact@v7
+        with:
+          name: site-data
+          path: web/public/data
+          retention-days: 1
+
+  # The ruleset covers every branch and blocks force pushes, so the job's token can't replace site-data. A write
+  # deploy key (titled nightly.yml) can: SITE_DATA_DEPLOY_KEY is a secret of the site-data environment (deployments
+  # from main only). Only this job reads it, and it installs and runs nothing from the repository or from pip.
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    environment: site-data
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: site-data
+          path: export
       - name: Publish the export as the one commit on site-data
         env:
-          GH_TOKEN: ${{ github.token }}
+          DEPLOY_KEY: ${{ secrets.SITE_DATA_DEPLOY_KEY }}
         run: |
-          tmp=$(mktemp -d)
-          cp -r web/public/data/. "$tmp"/
-          cd "$tmp"
+          key=$(mktemp) hosts=$(mktemp)
+          printf '%s\n' "$DEPLOY_KEY" > "$key"
+          # GitHub's published host key (api.github.com/meta)
+          echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" > "$hosts"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o UserKnownHostsFile=$hosts"
+          cd export
           git init -q -b site-data
           git config user.name "illini-scheduler-bot"
           git config user.email "actions@users.noreply.github.com"
           git add -A
           git commit -qm "site data $(date -u +%FT%H:%MZ) from ${GITHUB_SHA::7}"
-          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" site-data
+          git push -qf "git@github.com:${GITHUB_REPOSITORY}.git" site-data
+          rm -f "$key"
