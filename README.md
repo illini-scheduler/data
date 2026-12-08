@@ -44,6 +44,9 @@ Then its `publish` job force-pushes `web/public/data/` as the one commit on the 
 its root. The ruleset blocks force pushes on every branch, so it pushes with a write deploy key titled `nightly.yml`,
 the secret `SITE_DATA_DEPLOY_KEY` of the `site-data` environment (deployments from `main` only), as the site's
 `status.yml` and `release.yml` do (site DECISIONS D140, D145).
+If the publish job fails, "Re-run failed jobs" on the run publishes the same checked export again (it's kept for 7
+days) without reading the sources again. `publish-check.yml` (manual) checks the key can still push: it force-pushes and
+deletes a scratch branch, and never touches `site-data`.
 If any step fails, nothing is published and the site keeps the last good data. `data/unmatched.csv` and the export's `meta.json` are kept as the run's `nightly-report` artifact for 30 days.
 
 ## Course Explorer
@@ -54,7 +57,10 @@ query they named (illini-scheduler#408). So, in `pipeline/course_explorer.py` (#
 
 - Each course is one `/schedule/{year}/{term}/{SUBJ}/{NUM}.xml?mode=detail` request.
 - `ApiCrawler` makes at most 4 requests at a time and starts at most 4 a second. It backs off on HTTP 202 and pauses
-  every request for `Retry-After` on 429 or 503.
+  every request for `Retry-After` on 429 or 503. After 40 answers of 202 in a row, from any pages, every request waits
+  60 seconds, doubling up to 10 minutes, until a 200 (`BUSY_STREAK`). On 2026-12-08 every page answered 202 after the
+  first ~560 of each term, and the crawl asked again 4 times a second for an hour: about 8,800 requests a term for
+  nothing. Not during the first 60 pages, which still stop the crawl early if most aren't ready.
 - No request is made outside the window (`window_seconds_left`), checked when each request's turn comes. With
   `SOURCE=auto`, a term the nightly can't read inside it comes from Wade's mirror instead.
 - The nightly reads for at most `CIS_BUDGET_MINUTES` (120) in all, inside a 200-minute job, so it always finishes
@@ -63,8 +69,8 @@ query they named (illini-scheduler#408). So, in `pipeline/course_explorer.py` (#
   such a term is labelled `cis-api-partial`, which the site, its status check and `tools/check_export.py` treat as not
   wholly from the API. On 2026-12-07 there was no budget: the 150-minute job was stopped at 5:35am in the middle of
   the fall term and nothing was published.
-- Every 60 seconds the crawl logs its progress: pages read, requests, answers by HTTP status and time paused for
-  `Retry-After`.
+- Every 60 seconds the crawl logs its progress: pages read, requests, answers by HTTP status, and time paused for
+  `Retry-After` or a run of 202s.
 - `nightly.yml` tries once an hour from 08:23 to 11:23 UTC and reads on the first try with 90 minutes of the window
   left ("Nightly data"); `term-watch.yml` starts at 10:23 UTC.
 
@@ -98,6 +104,7 @@ answers it stops for the night.
 | `reddit.yml` | Sundays | r/UIUC course and instructor signal (docs/REDDIT.md), once the Reddit secrets are set |
 | `fetch-data.yml` | Manual | Refreshes `fixtures/` from the live sources and pushes it to `data/refresh-fixtures` for a pull request |
 | `ci.yml` | Every push and pull request | ruff, mypy, pytest; branch names |
+| `publish-check.yml` | Manual | Checks `nightly.yml`'s deploy key can still force-push past the ruleset, on a scratch branch |
 
 `site-data` is one commit, replaced by `nightly.yml`. Never branch from it or merge it. It moved here from the site's
 repository on 2026-11-30 (illini-scheduler#338).

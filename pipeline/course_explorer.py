@@ -443,6 +443,13 @@ class PastWindow(RuntimeError):
 # still finishes and publishes.
 _STARTED = time.monotonic()
 PROGRESS_SECONDS = 60  # a progress line this often while crawling
+# On 2026-12-08 Course Explorer answered every course page with HTTP 202 after the first ~560 of each term, and the
+# crawl asked again 4 times a second for an hour: 8,800 requests a term for nothing. This many 202s in a row, from any
+# pages, means it's holding the crawl back, not still making one page: every request then waits BUSY_PAUSE, doubling
+# up to BUSY_PAUSE_MAX while it lasts, and a 200 starts over. Not during the probe, which stops a crawl early instead.
+BUSY_STREAK = 40
+BUSY_PAUSE = 60.0  # seconds
+BUSY_PAUSE_MAX = 600.0
 
 
 def read_seconds_left(now: datetime | None = None, share: int = 1) -> float:
@@ -465,8 +472,9 @@ def parse_index_xml(data: bytes, child: str) -> list[tuple[str, str]]:
 class ApiCrawler:
     """Polite Course Explorer crawler (#10): at most `concurrency` requests at a time and one starting every `interval`
     seconds (4 at a time and 4 a second by default), backing off on HTTP 202 (Course Explorer rate limiting, or still
-    generating the page) and pausing every request on 429 or 503 for Retry-After; no request after `deadline`
-    (`time.monotonic()`, the end of the read window). On-disk cache."""
+    generating the page), pausing every request on 429 or 503 for Retry-After, and on a long run of 202s once
+    `patient` (BUSY_STREAK); no request after `deadline` (`time.monotonic()`, the end of the read window). On-disk
+    cache."""
 
     def __init__(self, cache_dir: Path = RAW / "cis", concurrency: int = 4, refresh: bool = False,
                  interval: float = 0.25, deadline: float | None = None):
@@ -478,7 +486,11 @@ class ApiCrawler:
         self.failed: list[tuple[str, str]] = []  # courses whose page couldn't be fetched in the last crawl
         self.requests = 0  # requests made, for the run's log
         self.codes: dict[str, int] = {}  # answers by HTTP status ("error" for network errors), for the log
-        self.paused = 0.0  # seconds every request was held for Retry-After
+        self.paused = 0.0  # seconds every request was held for Retry-After or a run of 202s
+        self.patient = False  # pause on a run of 202s (BUSY_STREAK); crawl_term sets it after the probe
+        self.busy_pauses = 0  # how many times, for the log
+        self._busy = 0  # 202s in a row
+        self._busy_pause = BUSY_PAUSE
         self.unread: list[tuple[str, str]] = []  # courses not read before the deadline: from the mirror instead
         self.label = ""
         self.done = 0
@@ -494,6 +506,23 @@ class ApiCrawler:
         self._next = start + self.interval
         if start > now:
             await asyncio.sleep(start - now)
+
+    def _hold(self, pause: float) -> None:
+        """Every request waits `pause` seconds from now."""
+        until = time.monotonic() + pause
+        self.paused += max(0.0, until - max(self._pause_until, time.monotonic()))
+        self._pause_until = max(self._pause_until, until)
+
+    def _answer(self, code: int) -> None:
+        """Count a run of 202s and pause every request once it's BUSY_STREAK long (only when `patient`)."""
+        if code != 202:
+            self._busy, self._busy_pause = 0, BUSY_PAUSE
+            return
+        self._busy += 1
+        if self.patient and self._busy >= BUSY_STREAK:
+            self._hold(self._busy_pause)
+            self.busy_pauses += 1
+            self._busy, self._busy_pause = 0, min(self._busy_pause * 2, BUSY_PAUSE_MAX)
 
     async def get(self, client, path: str) -> bytes:  # type: ignore[no-untyped-def]
         import httpx
@@ -515,6 +544,7 @@ class ApiCrawler:
                     r = await client.get(f"{CIS_BASE}/{path}")
                     self.requests += 1
                     self._count(str(r.status_code))
+                    self._answer(r.status_code)
                     if r.status_code == 200:
                         cache.parent.mkdir(parents=True, exist_ok=True)
                         cache.write_bytes(r.content)
@@ -524,10 +554,7 @@ class ApiCrawler:
                     last = f"HTTP {r.status_code}"
                     if r.status_code in (429, 503):  # every request waits, not just this one
                         ra = r.headers.get("Retry-After", "")
-                        pause = min(float(ra), 120.0) if ra.isdigit() else 30.0
-                        until = time.monotonic() + pause
-                        self.paused += max(0.0, until - max(self._pause_until, time.monotonic()))
-                        self._pause_until = max(self._pause_until, until)
+                        self._hold(min(float(ra), 120.0) if ra.isdigit() else 30.0)
                 except FileNotFoundError:
                     raise
                 except (httpx.TransportError, OSError, TimeoutError):  # network errors: back off and retry
@@ -551,7 +578,8 @@ class ApiCrawler:
         self._logged = now
         codes = ", ".join(f"{k}: {v}" for k, v in sorted(self.codes.items())) or "none yet"
         print(f"  {self.label}: {self.done} of {self.total} course pages, {self.requests} requests ({codes}), "
-              f"{self.paused:.0f} s paused for Retry-After", file=sys.stderr, flush=True)
+              f"{self.paused:.0f} s paused for Retry-After or 202s ({self.busy_pauses} pauses for 202s)",
+              file=sys.stderr, flush=True)
 
     async def crawl_term(
         self, term: str, subjects: set[str] | None
@@ -560,6 +588,7 @@ class ApiCrawler:
 
         year, season = term_parts(term)
         self.label, self.done, self.total, self.unread = term, 0, 0, []
+        self.patient = False  # not during the probe
         async with httpx.AsyncClient(headers={"User-Agent": USER_AGENT}, timeout=30) as client:
 
             async def page(s: str, n: str) -> bytes:
@@ -587,6 +616,7 @@ class ApiCrawler:
             bad = sum(1 for r in first if isinstance(r, BaseException) and not isinstance(r, skip))
             if len(probe) >= 20 and bad > 0.3 * len(probe):
                 raise RuntimeError(f"{bad} of the first {len(probe)} course pages not ready; skipping the API crawl")
+            self.patient = True
             rest = await asyncio.gather(*(page(s, n) for s, n in course_ids[60:]), return_exceptions=True)
             results = list(first) + list(rest)
             # second pass for pages that weren't ready (HTTP 202) or failed transiently

@@ -1,0 +1,34 @@
+# Checks that nightly.yml's publish job can push, without touching site-data: the same deploy key (SITE_DATA_DEPLOY_KEY,
+# site-data environment) force-pushes an empty commit to chore/publish-check, past the ruleset, and deletes it again.
+# Run it by hand after changing the key, the environment or the ruleset (README.md, "Nightly data").
+name: Publish check
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  push:
+    runs-on: ubuntu-24.04
+    environment: site-data
+    steps:
+      - name: Force-push and delete a scratch branch with the site-data deploy key
+        env:
+          DEPLOY_KEY: ${{ secrets.SITE_DATA_DEPLOY_KEY }}
+        run: |
+          key=$(mktemp) hosts=$(mktemp) dir=$(mktemp -d)
+          printf '%s\n' "$DEPLOY_KEY" > "$key"
+          # GitHub's published host key (api.github.com/meta)
+          echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" > "$hosts"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o UserKnownHostsFile=$hosts"
+          url="git@github.com:${GITHUB_REPOSITORY}.git"
+          cd "$dir"
+          git init -q -b check
+          git -c user.name=illini-scheduler-bot -c user.email=actions@users.noreply.github.com commit -q --allow-empty -m one
+          git push -qf "$url" check:refs/heads/chore/publish-check
+          git -c user.name=illini-scheduler-bot -c user.email=actions@users.noreply.github.com commit -q --amend --allow-empty -m two
+          git push -qf "$url" check:refs/heads/chore/publish-check # a force push, as publish does
+          git push -q "$url" :refs/heads/chore/publish-check
+          rm -f "$key"
+          echo "::notice::The site-data deploy key can force-push past the ruleset."

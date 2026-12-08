@@ -263,3 +263,63 @@ def test_crawl_stops_early_when_most_pages_are_still_generating(tmp_path, monkey
     with pytest.raises(RuntimeError, match="not ready"):
         asyncio.run(ce.ApiCrawler(cache_dir=tmp_path).crawl_term("2027-sp", {"CS"}))
     assert calls["course"] <= 60 * 8  # only the probe was attempted, not all 40+ pages x retries beyond it
+
+
+def test_a_run_of_202s_pauses_every_request_and_a_200_starts_over():
+    import pipeline.course_explorer as ce
+
+    crawler = ce.ApiCrawler()
+    for _ in range(ce.BUSY_STREAK * 3):  # during the probe: no pause, as before
+        crawler._answer(202)
+    assert crawler.busy_pauses == 0 and crawler.paused == 0
+    crawler.patient = True
+    crawler._answer(200)
+    for _ in range(ce.BUSY_STREAK - 1):
+        crawler._answer(202)
+    assert crawler.busy_pauses == 0
+    crawler._answer(202)
+    assert crawler.busy_pauses == 1 and crawler.paused == pytest.approx(ce.BUSY_PAUSE, abs=1)
+    for _ in range(ce.BUSY_STREAK * 6):  # doubling, up to BUSY_PAUSE_MAX
+        crawler._answer(202)
+    assert crawler._busy_pause == ce.BUSY_PAUSE_MAX
+    crawler._answer(200)
+    assert crawler._busy == 0 and crawler._busy_pause == ce.BUSY_PAUSE
+
+
+def test_crawl_pauses_on_a_run_of_202s_and_reads_on_when_they_stop(tmp_path, monkeypatch):
+    """2026-12-08: every page answered 202 after the first ~560. Here they stop after 150 answers, and every page is
+    still read, with the crawl paused instead of asking again 4 times a second."""
+    import asyncio
+
+    import httpx
+
+    import pipeline.course_explorer as ce
+
+    cs124 = (XML / "2027-sp_CS124_detail.xml").read_bytes()
+    term_xml = (XML / "schedule_2027_spring.xml").read_bytes()
+    head = b'<ns2:subject xmlns:ns2="http://rest.cis.illinois.edu" id="CS"><courses>'
+    subj = head + b"".join(b'<course id="%d">x</course>' % (100 + i) for i in range(160)) + b"</courses></ns2:subject>"
+    calls = {"course": 0, "202": 0}
+
+    def handler(request):
+        p = request.url.path
+        if p.endswith("/2027/spring.xml"):
+            return httpx.Response(200, content=term_xml)
+        if p.endswith("/spring/CS.xml"):
+            return httpx.Response(200, content=subj)
+        if p.endswith("/spring/STAT.xml"):
+            return httpx.Response(200, content=head + b"</courses></ns2:subject>")
+        calls["course"] += 1
+        if calls["course"] > 70 and calls["202"] < 150:  # after the probe and a few more, a run of 202s
+            calls["202"] += 1
+            return httpx.Response(202)
+        return httpx.Response(200, content=cs124)
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw))
+    orig_sleep = ce.asyncio.sleep
+    monkeypatch.setattr(ce.asyncio, "sleep", lambda *_: orig_sleep(0))
+    crawler = ce.ApiCrawler(cache_dir=tmp_path)
+    courses, secs, names = asyncio.run(crawler.crawl_term("2027-sp", {"CS", "STAT"}))
+    assert len(courses) == 160 and not crawler.failed and not crawler.unread
+    assert crawler.busy_pauses >= 3  # 150 in a row: a pause every 40
