@@ -5,7 +5,7 @@ the network.
 
 | Folder | What | Saved | Made by |
 | --- | --- | --- | --- |
-| `course-explorer/` | Course Explorer API XML: the Spring 2027 schedule index; CS 124, STAT 107, RHET 105 (Spring 2027) and MATH 221 (Fall 2026, it's fall only) with `mode=detail` (#10); and the four courses' `finalexam.xml` for Fall 2026, the first term with public final exams (#11) | 2026-12-04 | `python -m pipeline.fetch_fixtures --only course-explorer` |
+| `course-explorer/` | Course Explorer API XML: the Spring 2027 schedule index; CS 124, STAT 107, RHET 105 (Spring 2027) and MATH 221 (Fall 2026, it's fall only) with `mode=detail` (#10); Statistics read by subject with `mode=cascade` (`2027-sp_STAT_cascade.xml`, not saved yet: the next fetch inside the 3am to 7am Central window adds it); and the four courses' `finalexam.xml` for Fall 2026, the first term with public final exams (#11) | 2026-12-04 | `python -m pipeline.fetch_fixtures --only course-explorer` |
 | `rmp/` | Rate My Professors answers as RMP sent them: the school search, and the teacher searches for "Challen" and "Lewis" | 2026-11-17 | `python -m pipeline.fetch_fixtures --only rmp` |
 | `course-catalog/`, `gpa/` | Slices of Wade Fagen-Ulmschneider's datasets for the reference courses | 2026-11-04 | `python -m pipeline.make_fixtures` |
 | `osm/campus.json` | OpenStreetMap buildings and places the section data's building names match, with only the tags the locator reads | 2026-11-21 | `python -m pipeline.buildings --save-fixture` |
