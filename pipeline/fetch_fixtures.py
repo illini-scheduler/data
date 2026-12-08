@@ -35,6 +35,10 @@ async def _course_explorer() -> list[str]:
         p = out_dir / f"schedule_{year}_{season}.xml"
         p.write_bytes(await crawler.get(client, f"schedule/{year}/{season}.xml"))
         written.append(p.name)
+        # one subject read by subject (mode=cascade): the test checks it gives STAT 107 as mode=detail does
+        p = out_dir / f"{NEXT_TERM}_STAT_cascade.xml"
+        p.write_bytes(await crawler.get(client, f"schedule/{year}/{season}/STAT.xml?mode=cascade"))
+        written.append(p.name)
         for subj, num in REFERENCE_COURSES:
             for term in (NEXT_TERM, CURRENT_TERM):
                 year, season = term_parts(term)

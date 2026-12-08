@@ -323,3 +323,165 @@ def test_crawl_pauses_on_a_run_of_202s_and_reads_on_when_they_stop(tmp_path, mon
     courses, secs, names = asyncio.run(crawler.crawl_term("2027-sp", {"CS", "STAT"}))
     assert len(courses) == 160 and not crawler.failed and not crawler.unread
     assert crawler.busy_pauses >= 3  # 150 in a row: a pause every 40
+
+
+# mode=cascade (one request per subject). No real answer is saved yet (fixtures/README.md says how), so these tests
+# build one from the real mode=detail fixtures in the shape cisapi.xsd gives: SubjectType > cascadingCourses >
+# cascadingCourse, a CourseType. The nightly checks the real one against mode=detail on every subject it reads.
+def _as_cascade(subject, name, *details, edit=None, compact_id=False):
+    import copy
+
+    from lxml import etree
+
+    ns = "http://rest.cis.illinois.edu"
+    first = etree.fromstring((XML / details[0]).read_bytes())
+    root = etree.Element(f"{{{ns}}}subject", nsmap={"ns2": ns}, id=subject)
+    parents = etree.SubElement(root, "parents")
+    for el in first.xpath("./*[local-name()='parents']/*[local-name()!='subject']"):
+        parents.append(copy.deepcopy(el))
+    etree.SubElement(root, "label").text = name
+    box = etree.SubElement(root, "cascadingCourses")
+    for f in details:
+        c = etree.fromstring((XML / f).read_bytes())
+        ident = c.get("id").replace(" ", "") if compact_id else c.get("id")
+        cc = etree.SubElement(box, "cascadingCourse", id=ident, href=c.get("href"))
+        for child in c:
+            if etree.QName(child).localname != "parents":
+                cc.append(copy.deepcopy(child))
+    out = etree.tostring(root, xml_declaration=True, encoding="UTF-8")
+    return edit(out) if edit else out
+
+
+def test_cascade_reads_each_course_as_mode_detail_does():
+    from pipeline.course_explorer import _differs, parse_subject_cascade
+
+    detail = parse_course_xml((XML / "2027-sp_STAT107_detail.xml").read_bytes())
+    for compact in (False, True):  # "STAT 107" as the API sends it, "STAT107" as the spec's example
+        [got] = parse_subject_cascade(_as_cascade("STAT", "Statistics", "2027-sp_STAT107_detail.xml",
+                                                  compact_id=compact))
+        assert got[0].number == "107" and got[0].subject_name == "Statistics" and got[1]
+        assert _differs(got, detail) == ""
+    moved = parse_subject_cascade(_as_cascade("STAT", "Statistics", "2027-sp_STAT107_detail.xml",
+                                              edit=lambda b: b.replace(b"<roomNumber>", b"<roomNumber>9", 1)))[0]
+    assert _differs(moved, detail).startswith("CRN ")
+
+
+def _cascade_handler(calls, cascade, details):
+    """Mock Course Explorer: the Spring 2027 term index, `cascade` {subject: bytes or status}, `details`
+    {(subject, number): fixture}, and each subject's course list for the per-course read."""
+    import httpx
+
+    term_xml = (XML / "schedule_2027_spring.xml").read_bytes()
+
+    def handler(request):
+        p, mode = request.url.path, request.url.params.get("mode")
+        calls.append((p.split("/explorer/")[-1], mode))
+        parts = p.removesuffix(".xml").split("/")
+        if p.endswith("/2027/spring.xml"):
+            return httpx.Response(200, content=term_xml)
+        if len(parts) >= 2 and parts[-2] == "spring":  # a subject
+            subj = parts[-1]
+            if mode == "cascade":
+                answer = cascade.get(subj, 404)
+                return httpx.Response(answer) if isinstance(answer, int) else httpx.Response(200, content=answer)
+            nums = [n for s, n in details if s == subj]
+            body = (b'<ns2:subject xmlns:ns2="http://rest.cis.illinois.edu" id="%s"><courses>' % subj.encode()
+                    + b"".join(b'<course id="%s">x</course>' % n.encode() for n in nums) + b"</courses></ns2:subject>")
+            return httpx.Response(200, content=body)
+        key = (parts[-2], parts[-1])
+        if key in details:
+            return httpx.Response(200, content=(XML / details[key]).read_bytes())
+        return httpx.Response(404)
+
+    return handler
+
+
+def _run_crawl(tmp_path, monkeypatch, handler, subjects):
+    import asyncio
+
+    import httpx
+
+    import pipeline.course_explorer as ce
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw))
+    orig_sleep = ce.asyncio.sleep
+    monkeypatch.setattr(ce.asyncio, "sleep", lambda *_: orig_sleep(0))
+    crawler = ce.ApiCrawler(cache_dir=tmp_path, mode="cascade")
+    courses, secs, names = asyncio.run(crawler.crawl_term("2027-sp", subjects))
+    return crawler, courses, secs
+
+
+DETAILS = {("CS", "124"): "2027-sp_CS124_detail.xml", ("STAT", "107"): "2027-sp_STAT107_detail.xml",
+           ("RHET", "105"): "2027-sp_RHET105_detail.xml"}
+
+
+def test_crawl_by_subject_checks_each_against_mode_detail(tmp_path, monkeypatch):
+    calls = []
+    cascade = {"CS": _as_cascade("CS", "Computer Science", DETAILS[("CS", "124")]),
+               "STAT": _as_cascade("STAT", "Statistics", DETAILS[("STAT", "107")])}
+    crawler, courses, secs = _run_crawl(tmp_path, monkeypatch, _cascade_handler(calls, cascade, DETAILS),
+                                        {"CS", "STAT"})
+    assert sorted((c.subject, c.number) for c in courses) == [("CS", "124"), ("STAT", "107")] and secs
+    assert not crawler.failed and not crawler.unread
+    # the term index, one answer per subject, and one course per subject read again to check it: no course lists
+    assert len(calls) == 5 and not [c for c in calls if c[1] is None and c[0].count("/") == 3]
+
+
+def test_a_subject_that_differs_or_fails_is_read_course_by_course(tmp_path, monkeypatch):
+    calls = []
+    moved = _as_cascade("CS", "Computer Science", DETAILS[("CS", "124")],
+                        edit=lambda b: b.replace(b"<roomNumber>", b"<roomNumber>9", 1))
+    cascade = {"CS": moved, "STAT": 202, "RHET": _as_cascade("RHET", "Rhetoric", DETAILS[("RHET", "105")])}
+    crawler, courses, secs = _run_crawl(tmp_path, monkeypatch, _cascade_handler(calls, cascade, DETAILS),
+                                        {"CS", "STAT", "RHET"})
+    assert sorted((c.subject, c.number) for c in courses) == [("CS", "124"), ("RHET", "105"), ("STAT", "107")]
+    real = {x.crn: x for x in parse_course_xml((XML / DETAILS[("CS", "124")]).read_bytes())[1]}
+    assert all(x == real[x.crn] for x in secs if x.subject == "CS")  # CS from mode=detail, not the cascade
+    assert not crawler.failed and not crawler.unread
+    assert ("schedule/2027/spring/CS.xml", None) in calls and ("schedule/2027/spring/STAT.xml", None) in calls
+
+
+def test_when_most_subjects_differ_the_whole_term_is_read_course_by_course(tmp_path, monkeypatch, capsys):
+    calls = []
+    edit = lambda b: b.replace(b"<roomNumber>", b"<roomNumber>9", 1)  # noqa: E731
+    cascade = {s: _as_cascade(s, s, DETAILS[k], edit=edit) for k in DETAILS for s in [k[0]]}
+    crawler, courses, secs = _run_crawl(tmp_path, monkeypatch, _cascade_handler(calls, cascade, DETAILS),
+                                        {"CS", "STAT", "RHET"})
+    assert len(courses) == 3 and "reading course by course" in capsys.readouterr().err
+    real = {x.crn: x for f in DETAILS.values() for x in parse_course_xml((XML / f).read_bytes())[1]}
+    assert all(x == real[x.crn] for x in secs)
+
+
+def test_a_subject_not_read_comes_whole_from_the_mirror(tmp_path):
+    import pipeline.course_explorer as ce
+
+    class Unread(ce.ApiCrawler):
+        async def crawl_term(self, term, subjects):
+            self.failed, self.unread = [("STAT", "*")], [("STAT", "*")]
+            return [], [], {}
+
+    conn = db.connect(tmp_path / "t.db")
+    n, used = ce.load_term(conn, "2027-sp", {"STAT"}, "api", CSV / "2027-sp.csv", crawler=Unread(cache_dir=tmp_path))
+    assert used == "cis-api-partial" and n > 0
+    assert conn.execute("SELECT COUNT(*) FROM courses WHERE subject='STAT'").fetchone()[0] > 0
+
+
+@pytest.mark.skipif(not (XML / "2027-sp_STAT_cascade.xml").exists(), reason="no real mode=cascade answer saved yet")
+def test_real_cascade_answer_gives_stat107_as_mode_detail_does():
+    from pipeline.course_explorer import _differs, parse_subject_cascade
+
+    got = {c.number: (c, s) for c, s in parse_subject_cascade((XML / "2027-sp_STAT_cascade.xml").read_bytes())}
+    assert _differs(got["107"], parse_course_xml((XML / "2027-sp_STAT107_detail.xml").read_bytes())) == ""
+
+
+def test_when_reading_by_subject_doesnt_work_it_stops_early(tmp_path, monkeypatch, capsys):
+    import pipeline.course_explorer as ce
+
+    calls = []
+    term = ce.parse_index_xml((XML / "schedule_2027_spring.xml").read_bytes(), "subject")
+    subjects = {s for s, _ in term[:30]} | {"CS"}
+    cascade = {s: 202 for s in subjects}  # every subject "not ready"
+    crawler, courses, secs = _run_crawl(tmp_path, monkeypatch, _cascade_handler(calls, cascade, DETAILS), subjects)
+    assert [c.number for c in courses] == ["124"] and "reading course by course" in capsys.readouterr().err
+    assert len([c for c in calls if c[1] == "cascade"]) <= ce.CASCADE_PROBE * 8  # only the probe's subjects, retried

@@ -55,7 +55,14 @@ Technology Services, who run Course Explorer, asked on 2026-12-04 that its API (
 https://courses.illinois.edu/cisapp/) be read only between 3am and 7am Central, after its nightly update, with the
 query they named (illini-scheduler#408). So, in `pipeline/course_explorer.py` (#10):
 
-- Each course is one `/schedule/{year}/{term}/{SUBJ}/{NUM}.xml?mode=detail` request.
+- The nightly reads each subject with one `/schedule/{year}/{term}/{SUBJ}.xml?mode=cascade` request
+  (`CIS_MODE=cascade` in `nightly.yml`), which the API's spec says gives every course with all its sections: about
+  373 requests a night instead of about 9,330 (2026-12-08). Each subject's first course with sections is read again
+  with `mode=detail` and must parse the same (`_differs`); a subject that differs or can't be read is read course by
+  course, and the whole term is if more than 20% of the checked subjects differ, if fewer than half could be checked,
+  or if more than half of the first 10 subjects fail. Two requests at a time, one a second.
+- Course by course (`CIS_MODE=detail`, and the fallback), each course is one
+  `/schedule/{year}/{term}/{SUBJ}/{NUM}.xml?mode=detail` request, the query Technology Services named.
 - `ApiCrawler` makes at most 4 requests at a time and starts at most 4 a second. It backs off on HTTP 202 and pauses
   every request for `Retry-After` on 429 or 503. After 40 answers of 202 in a row, from any pages, every request waits
   60 seconds, doubling up to 10 minutes, until a 200 (`BUSY_STREAK`). On 2026-12-08 every page answered 202 after the

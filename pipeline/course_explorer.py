@@ -365,15 +365,39 @@ def parse_course_xml(data: bytes) -> tuple[Course, list[Section]]:
     the same, cisapi.yaml)."""
     root = etree.fromstring(data)
     subject, number = (root.get("id") or " ").split(" ", 1)
-    term = _term_from_parents(root)
     subj_el = root.xpath("./*[local-name()='parents']/*[local-name()='subject']")
+    return _course_from_el(root, _term_from_parents(root), subject, number,
+                           (subj_el[0].text or "").strip() if subj_el else "")
+
+
+def parse_subject_cascade(data: bytes) -> list[tuple[Course, list[Section]]]:
+    """Parse /schedule/{year}/{term}/{SUBJ}.xml?mode=cascade: every course of the subject as a full CourseType with its
+    detailedSections (cisapi.yaml getScheduleSubject, cisapi.xsd SubjectType cascadingCourses), each read the way
+    parse_course_xml reads one course."""
+    root = etree.fromstring(data)
+    subject = root.get("id", "")
+    term = _term_from_parents(root)
+    name = _text(root, "label")
+    out = []
+    for el in root.xpath("./*[local-name()='cascadingCourses']/*[local-name()='cascadingCourse']"):
+        ident = (el.get("id") or "").strip()  # "STAT 107" as in mode=detail; "STAT107" in the spec's example
+        number = ident.split()[-1] if " " in ident else ident.removeprefix(subject)
+        if not number:
+            raise ValueError(f"{subject}: a cascadingCourse without a course number")
+        out.append(_course_from_el(el, term, subject, number, name))
+    return out
+
+
+def _course_from_el(
+    root: etree._Element, term: str, subject: str, number: str, subject_name: str
+) -> tuple[Course, list[Section]]:
     course = Course(
         term=term, subject=subject, number=number, title=html.unescape(_text(root, "label")),
         credit_hours=_text(root, "creditHours"), description=html.unescape(_text(root, "description")),
         gened_text=_text(root, "sectionDegreeAttributes"),
         section_info_text=_text(root, "courseSectionInformation"),
         schedule_info_text=_text(root, "classScheduleInformation"),
-        subject_name=(subj_el[0].text or "").strip() if subj_el else "",
+        subject_name=subject_name,
     )
     if not course.gened_text:
         attrs = root.xpath(".//*[local-name()='genEdAttribute']")
@@ -450,6 +474,14 @@ PROGRESS_SECONDS = 60  # a progress line this often while crawling
 BUSY_STREAK = 40
 BUSY_PAUSE = 60.0  # seconds
 BUSY_PAUSE_MAX = 600.0
+# mode=cascade (CIS_MODE): one request per subject gives every course with its sections, about 373 requests a night
+# instead of about 9,330 (cisapi.yaml getScheduleSubject). Each subject's first course with sections is read again
+# with mode=detail and must parse the same, or that subject is read course by course; if more than CASCADE_MISMATCH of
+# the checked subjects differ, the whole term is. Slower than mode=detail, since each answer is a whole subject.
+CASCADE_CONCURRENCY = 2
+CASCADE_INTERVAL = 1.0  # seconds between request starts
+CASCADE_MISMATCH = 0.2
+CASCADE_PROBE = 10  # subjects read first: if more than half fail, the term is read course by course
 
 
 def read_seconds_left(now: datetime | None = None, share: int = 1) -> float:
@@ -469,6 +501,25 @@ def parse_index_xml(data: bytes, child: str) -> list[tuple[str, str]]:
     return [(e.get("id", ""), (e.text or "").strip()) for e in root.iter() if etree.QName(e).localname == child]
 
 
+def _differs(a: tuple[Course, list[Section]], b: tuple[Course, list[Section]]) -> str:
+    """What differs between one course read two ways (mode=cascade, mode=detail), or "" when nothing does. The
+    subject's name comes from the term index either way."""
+    from dataclasses import asdict, replace
+
+    ca, cb = (asdict(replace(c, subject_name="")) for c in (a[0], b[0]))
+    for k in ca:
+        if ca[k] != cb[k]:
+            return f"course {k}"
+    sa, sb = ({x.crn: asdict(x) for x in secs} for secs in (a[1], b[1]))
+    if sa.keys() != sb.keys():
+        return f"CRNs {sorted(sa.keys() ^ sb.keys())[:5]}"
+    for crn in sorted(sa):
+        for k in sa[crn]:
+            if sa[crn][k] != sb[crn][k]:
+                return f"CRN {crn} {k}"
+    return ""
+
+
 class ApiCrawler:
     """Polite Course Explorer crawler (#10): at most `concurrency` requests at a time and one starting every `interval`
     seconds (4 at a time and 4 a second by default), backing off on HTTP 202 (Course Explorer rate limiting, or still
@@ -477,8 +528,10 @@ class ApiCrawler:
     cache."""
 
     def __init__(self, cache_dir: Path = RAW / "cis", concurrency: int = 4, refresh: bool = False,
-                 interval: float = 0.25, deadline: float | None = None):
+                 interval: float = 0.25, deadline: float | None = None, mode: str | None = None):
         self.cache_dir = cache_dir
+        self.mode = mode or os.environ.get("CIS_MODE") or "detail"  # "cascade": one request per subject
+        self._limits = (concurrency, interval)
         self.sem = asyncio.Semaphore(concurrency)
         self.refresh = refresh
         self.interval = interval
@@ -584,9 +637,111 @@ class ApiCrawler:
     async def crawl_term(
         self, term: str, subjects: set[str] | None
     ) -> tuple[list[Course], list[Section], dict[str, str]]:
+        """Read one term: by subject with mode=cascade (checked against mode=detail) when `mode` is "cascade", else
+        course by course with mode=detail."""
+        if self.mode == "cascade":
+            try:
+                return await self._crawl_cascade(term, subjects)
+            except PastWindow:
+                raise
+            except Exception as e:  # noqa: BLE001 - the per-course read is the fallback
+                print(f"warn: {term}: reading by subject (mode=cascade) failed ({type(e).__name__}: {e}); "
+                      "reading course by course", file=sys.stderr)
+        return await self._crawl_detail(term, subjects)
+
+    async def _crawl_cascade(
+        self, term: str, subjects: set[str] | None
+    ) -> tuple[list[Course], list[Section], dict[str, str]]:
         import httpx
 
         year, season = term_parts(term)
+        self.label, self.done, self.total, self.unread, self.failed = f"{term} by subject", 0, 0, [], []
+        self.sem = asyncio.Semaphore(min(self._limits[0], CASCADE_CONCURRENCY))
+        self.interval = max(self._limits[1], CASCADE_INTERVAL)
+        self.patient = False  # not during the probe (below)
+        async with httpx.AsyncClient(headers={"User-Agent": USER_AGENT}, timeout=120) as client:
+            names = dict(parse_index_xml(await self.get(client, f"schedule/{year}/{season}.xml"), "subject"))
+            wanted = [s for s in names if not subjects or s in subjects]
+            self.total = len(wanted)
+
+            async def one(s: str) -> tuple[str, list[tuple[Course, list[Section]]] | None, str]:
+                try:
+                    url = f"schedule/{year}/{season}/{s}.xml?mode=cascade"
+                    got = parse_subject_cascade(await self.get(client, url))
+                except FileNotFoundError:
+                    return s, [], "ok"  # listed, but no courses this term
+                except PastWindow:
+                    return s, None, "unread"
+                except Exception as e:  # noqa: BLE001 - this subject is read course by course instead
+                    return s, None, f"failed ({type(e).__name__}: {e})"
+                finally:
+                    self.done += 1
+                pick = next(((c, x) for c, x in got if x), None)
+                if pick is None:
+                    return s, got, "ok"
+                try:
+                    detail = parse_course_xml(await self.get(
+                        client, f"schedule/{year}/{season}/{s}/{pick[0].number}.xml?mode=detail"))
+                except Exception as e:  # noqa: BLE001 - kept unchecked: the other subjects' checks still count
+                    return s, got, f"unchecked ({type(e).__name__})"
+                why = _differs(pick, detail)
+                return s, got, f"mismatch ({pick[0].subject} {pick[0].number}: {why})" if why else "checked"
+
+            # probe: if most of the first subjects can't be read this way, stop within minutes and read the term
+            # course by course, instead of retrying ~190 subjects for the night
+            first = list(await asyncio.gather(*(one(s) for s in wanted[:CASCADE_PROBE])))
+            bad = sum(1 for _, _, why in first if why.startswith("failed"))
+            if len(first) >= CASCADE_PROBE and bad > len(first) // 2:
+                raise RuntimeError(f"{bad} of the first {len(first)} subjects couldn't be read by subject")
+            self.patient = True
+            results = first + list(await asyncio.gather(*(one(s) for s in wanted[CASCADE_PROBE:])))
+        status = {s: why for s, _, why in results}
+        checked = [s for s, why in status.items() if why == "checked" or why.startswith("mismatch")]
+        mismatch = [s for s in checked if status[s].startswith("mismatch")]
+        for s in mismatch[:5]:
+            print(f"warn: {term} {s}: mode=cascade and mode=detail differ: {status[s]}", file=sys.stderr)
+        # subjects with no sections this term, or cut off by the deadline, have nothing to check
+        could = [s for s, why in status.items() if why not in ("ok", "unread")]
+        if len(checked) < len(could) / 2:
+            raise RuntimeError(f"only {len(checked)} of {len(could)} subjects could be checked against mode=detail")
+        if len(mismatch) > max(2, CASCADE_MISMATCH * len(checked)):
+            raise RuntimeError(f"mode=cascade differs from mode=detail in {len(mismatch)} of {len(checked)} subjects")
+        unread = [s for s, why in status.items() if why == "unread"]
+        if wanted and len(unread) == len(wanted):
+            raise PastWindow(f"{term}: the read window or time budget ended before any subject was read")
+        again = {s for s, why in status.items() if why.startswith(("failed", "mismatch"))}
+        courses: list[Course] = []
+        sections: list[Section] = []
+        for s, got, _ in results:
+            if got is None or s in again:
+                continue
+            for c, secs in got:
+                c.subject_name = names.get(c.subject, c.subject_name)
+                courses.append(c)
+                sections += secs
+        unchecked = sum(1 for why in status.values() if why.startswith("unchecked"))
+        print(f"{term}: {len(wanted)} subjects by subject (mode=cascade), {len(courses)} courses; "
+              f"{len(checked)} checked against mode=detail ({len(mismatch)} differ), {unchecked} unchecked, "
+              f"{len(unread)} unread, "
+              f"{len(again)} read course by course{': ' + ', '.join(sorted(again)) if again else ''}",
+              file=sys.stderr)
+        failed: list[tuple[str, str]] = []
+        unread_ids = [(s, "*") for s in unread]  # a whole subject from the mirror
+        if again:
+            c2, s2, _ = await self._crawl_detail(term, again)
+            courses += c2
+            sections += s2
+            failed, unread_ids = list(self.failed), unread_ids + list(self.unread)
+        self.failed, self.unread = failed + [u for u in unread_ids if u not in failed], unread_ids
+        return courses, sections, names
+
+    async def _crawl_detail(
+        self, term: str, subjects: set[str] | None
+    ) -> tuple[list[Course], list[Section], dict[str, str]]:
+        import httpx
+
+        year, season = term_parts(term)
+        self.sem, self.interval = asyncio.Semaphore(self._limits[0]), self._limits[1]
         self.label, self.done, self.total, self.unread = term, 0, 0, []
         self.patient = False  # not during the probe
         async with httpx.AsyncClient(headers={"User-Agent": USER_AGENT}, timeout=30) as client:
@@ -831,9 +986,10 @@ def load_term(
             if crawler.failed and catalog_csv is not None and catalog_csv.exists():
                 # a few course pages failed: take just those courses from the CSV mirror
                 want = set(crawler.failed)
+                whole = {sj for sj, n in want if n == "*"}  # a subject not read at all (mode=cascade)
                 c2, s2 = parse_catalog_csv(catalog_csv, {sj for sj, _ in want})
-                courses += [c for c in c2 if (c.subject, c.number) in want]
-                sections += [x for x in s2 if (x.subject, x.number) in want]
+                courses += [c for c in c2 if (c.subject, c.number) in want or c.subject in whole]
+                sections += [x for x in s2 if (x.subject, x.number) in want or x.subject in whole]
             print(f"{term}: {crawler.requests} Course Explorer requests", file=sys.stderr)
             # part read before the time budget ended, the rest from the mirror: not "cis-api", so the site's notice,
             # the status check and check_export treat it as not wholly from the API

@@ -89,6 +89,10 @@ jobs:
           # all of tonight's Course Explorer reads (terms, then finals); pages not read by then come from the mirror,
           # and a term read in part is labelled cis-api-partial (pipeline/course_explorer.py read_seconds_left)
           CIS_BUDGET_MINUTES: "120"
+          # one request per subject (about 373 a night, not 9,330), each subject checked against one course read
+          # with mode=detail; a subject that differs or fails is read course by course (README.md, "Course Explorer").
+          # "detail" goes back to reading every course
+          CIS_MODE: cascade
           ILLINI_TERMS: data/raw/terms.json # the step before's terms (pipeline/fetch.py)
       - name: Save RMP cache (even if later steps fail)
         if: always()
