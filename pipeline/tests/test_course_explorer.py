@@ -325,9 +325,10 @@ def test_crawl_pauses_on_a_run_of_202s_and_reads_on_when_they_stop(tmp_path, mon
     assert crawler.busy_pauses >= 3  # 150 in a row: a pause every 40
 
 
-# mode=cascade (one request per subject). No real answer is saved yet (fixtures/README.md says how), so these tests
-# build one from the real mode=detail fixtures in the shape cisapi.xsd gives: SubjectType > cascadingCourses >
-# cascadingCourse, a CourseType. The nightly checks the real one against mode=detail on every subject it reads.
+# mode=cascade (one request per subject). These tests build answers from the real mode=detail fixtures in the shape
+# cisapi.xsd gives (SubjectType > cascadingCourses > cascadingCourse, a CourseType), so they can be edited; the real
+# STAT answer (2027-sp_STAT_cascade.xml) is checked below. On 2026-12-08, 9 courses in CS, STAT and RHET read both
+# ways were the same, and each subject's cascade had every course its course list did.
 def _as_cascade(subject, name, *details, edit=None, compact_id=False):
     import copy
 
