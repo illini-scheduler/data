@@ -480,6 +480,11 @@ PROGRESS_SECONDS = 60  # a progress line this often while crawling
 BUSY_STREAK = 40
 BUSY_PAUSE = 60.0  # seconds
 BUSY_PAUSE_MAX = 600.0
+# On 2026-12-09 the final exams asked Course Explorer 10,966 times for 668 pages: after the first 668 every
+# finalexam.xml answered 202, and nothing paused (the cascade read leaves `patient` off). A term's final exams now
+# pause on a run of 202s like the course pages, and stop at this many 202s in a row: what isn't read is due again the
+# next night.
+FINALS_GIVE_UP = 120
 # mode=cascade (CIS_MODE): one request per subject gives every course with its sections, about 373 requests a night
 # instead of about 9,330 (cisapi.yaml getScheduleSubject). Each subject's first course with sections is read again
 # with mode=detail and must parse the same, or that subject is read course by course; if more than CASCADE_MISMATCH of
@@ -548,7 +553,9 @@ class ApiCrawler:
         self.paused = 0.0  # seconds every request was held for Retry-After or a run of 202s
         self.patient = False  # pause on a run of 202s (BUSY_STREAK); crawl_term sets it after the probe
         self.busy_pauses = 0  # how many times, for the log
-        self._busy = 0  # 202s in a row
+        self._busy = 0  # 202s in a row, since the last pause
+        self.busy_run = 0  # 202s in a row, pauses included: a 200 or any other answer starts over
+        self.give_up = 0  # with this many 202s in a row (busy_run), no more requests: they fail at once (0: never)
         self._busy_pause = BUSY_PAUSE
         self.unread: list[tuple[str, str]] = []  # courses not read before the deadline: from the mirror instead
         self.label = ""
@@ -575,9 +582,10 @@ class ApiCrawler:
     def _answer(self, code: int) -> None:
         """Count a run of 202s and pause every request once it's BUSY_STREAK long (only when `patient`)."""
         if code != 202:
-            self._busy, self._busy_pause = 0, BUSY_PAUSE
+            self._busy, self._busy_pause, self.busy_run = 0, BUSY_PAUSE, 0
             return
         self._busy += 1
+        self.busy_run += 1
         if self.patient and self._busy >= BUSY_STREAK:
             self._hold(self._busy_pause)
             self.busy_pauses += 1
@@ -599,6 +607,8 @@ class ApiCrawler:
                 # the queue let each one's first request out after the deadline
                 if self.deadline is not None and time.monotonic() > self.deadline:
                     raise PastWindow(f"{path}: past the end of the read window or the run's time budget")
+                if self.give_up and self.busy_run >= self.give_up:
+                    raise RuntimeError(f"giving up on {path}: {self.busy_run} answers of HTTP 202 in a row")
                 try:
                     r = await client.get(f"{CIS_BASE}/{path}")
                     self.requests += 1
@@ -840,13 +850,18 @@ class ApiCrawler:
             known[f"{subj} {num}"] = {"checked": now, "rows": rows}
             return result
 
-        async with httpx.AsyncClient(headers={"User-Agent": USER_AGENT}, timeout=30) as client:
-            probe = await asyncio.gather(*(one(client, s, n) for s, n in due[:3]))
-            if probe and all(r == "404" for r in probe) and not any(v["rows"] for v in known.values()):
-                for s, n in due[:3]:
-                    known.pop(f"{s} {n}", None)
-                return 0
-            rest = await asyncio.gather(*(one(client, s, n) for s, n in due[3:]))
+        # pause on a run of 202s, and stop at FINALS_GIVE_UP of them in a row (the courses not read are due tomorrow)
+        self.patient, self.give_up, self.busy_run = True, FINALS_GIVE_UP, 0
+        try:
+            async with httpx.AsyncClient(headers={"User-Agent": USER_AGENT}, timeout=30) as client:
+                probe = await asyncio.gather(*(one(client, s, n) for s, n in due[:3]))
+                if probe and all(r == "404" for r in probe) and not any(v["rows"] for v in known.values()):
+                    for s, n in due[:3]:
+                        known.pop(f"{s} {n}", None)
+                    return 0
+                rest = await asyncio.gather(*(one(client, s, n) for s, n in due[3:]))
+        finally:
+            self.patient, self.give_up = False, 0
         return sum(1 for r in [*probe, *rest] if r != "failed")
 
 
