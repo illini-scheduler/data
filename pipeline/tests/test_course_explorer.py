@@ -87,6 +87,16 @@ def test_cs124_spring_links_lecture_with_discussions():
     assert al1.link_group == ayf.link_group == "A"
 
 
+def test_cs124_notes_keep_the_major_restrictions():
+    """Course Explorer puts major and cohort restrictions in sectionCappArea, apart from sectionNotes; the site reads
+    both from a section's text (web/lib/restrictions.ts)."""
+    _, secs = parse_course_xml((XML / "2027-sp_CS124_detail.xml").read_bytes())
+    by_code = {s.section_code: s for s in secs}
+    assert by_code["AL1"].section_notes == ("Restricted to Undergrad - Urbana-Champaign. "
+                                            "Restricted to CS and blended CS majors students.")
+    assert by_code["AL2"].section_notes.endswith("Not intended for CS and blended CS majors students.")
+
+
 def test_stat107_any_lecture_any_lab():
     _, secs = _course("2027-sp", "STAT", "107")
     assert {s.link_group for s in secs} == {"*"}

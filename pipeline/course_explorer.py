@@ -344,7 +344,10 @@ def parse_section_el(el: etree._Element, term: str, subject: str, number: str) -
         section_code=_text(el, "sectionNumber"), part_of_term=_text(el, "partOfTerm"),
         status_code=_text(el, "statusCode"), enrollment_status=_text(el, "enrollmentStatus"),
         section_title=_text(el, "sectionTitle"), section_credit_hours=_text(el, "creditHours"),
-        section_text=_text(el, "sectionText"), section_notes=_text(el, "sectionNotes"),
+        section_text=_text(el, "sectionText"),
+        # sectionCappArea holds the major, college and cohort restrictions ("Restricted to CS and blended CS majors
+        # students."), word for word after sectionNotes' level and campus ones
+        section_notes=" ".join(filter(None, (_text(el, "sectionNotes"), _text(el, "sectionCappArea")))),
     )
     for m in el.xpath("./*[local-name()='meetings']/*[local-name()='meeting']"):
         sec.meetings.append(parse_meeting_xml(m))
