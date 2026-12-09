@@ -196,6 +196,28 @@ def test_load_finals_stops_when_the_terms_finals_arent_public(tmp_path, monkeypa
     assert json.loads((tmp_path / "2026-fa.json").read_text()) == {}  # nothing recorded: tried again tomorrow
 
 
+def test_finals_stop_on_a_run_of_202s(tmp_path, monkeypatch):
+    """2026-12-09: every finalexam.xml answered 202 and the read asked 7,838 times for nothing. It pauses on the run and
+    stops at FINALS_GIVE_UP 202s in a row; the courses it didn't read aren't recorded, so they're due the next night."""
+    _no_sleep(monkeypatch)
+    asked: list[str] = []
+
+    def busy(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.path)
+        return httpx.Response(202)
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(busy), **kw))
+    crawler = ce.ApiCrawler(cache_dir=tmp_path, refresh=True)
+    known: dict[str, dict] = {}
+    due = [("CS", str(n)) for n in range(100, 200)]  # 100 courses: up to 800 requests before (8 tries each)
+    n = asyncio.run(crawler.crawl_finals("2027-sp", due, known, "2026-12-09T16:30:00+00:00"))
+    assert n == 0 and known == {}
+    assert len(asked) <= ce.FINALS_GIVE_UP + 4  # the run, and at most one more from each of the 4 at a time
+    assert crawler.busy_pauses >= 2  # paused at 40 and 80 in a row
+    assert not crawler.patient and not crawler.give_up  # the next crawl starts as before
+
+
 def test_load_finals_outside_the_window_reads_nothing(tmp_path, monkeypatch):
     conn = _conn_with_courses(tmp_path)
     monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: pytest.fail("Course Explorer was asked outside the window"))
