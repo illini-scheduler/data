@@ -452,9 +452,12 @@ READ_WINDOW = (3, 7)  # hours, Central time
 
 
 def window_seconds_left(now: datetime | None = None) -> float:
-    """Seconds left in today's 3am to 7am Central read window; 0 outside it."""
-    here = (now or datetime.now(UTC)).astimezone(CENTRAL)
+    """Seconds left in today's 3am to 7am Central read window; 0 outside it. CIS_ANY_HOUR=1 (nightly.yml's `any_hour`,
+    by hand only) gives a whole window at any hour, for a catch-up read when the site's data is days old."""
     start, end = READ_WINDOW
+    if os.environ.get("CIS_ANY_HOUR") == "1":
+        return float((end - start) * 3600)
+    here = (now or datetime.now(UTC)).astimezone(CENTRAL)
     if not start <= here.hour < end:
         return 0.0
     return (here.replace(hour=end, minute=0, second=0, microsecond=0) - here).total_seconds()
