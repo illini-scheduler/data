@@ -36,7 +36,9 @@ The export goes to `web/public/data/`, the same path the site's build reads.
 Professors when its cache is cold). GitHub starts scheduled runs late, sometimes by hours, so its first job
 (`tools/nightly_gate.py`) lets a scheduled run read only with at least 90 minutes of Course Explorer's 3am to 7am
 Central window left, and only until `site-data` has that day's export with the next term from the API; the other runs
-stop there and publish nothing. A run started by hand always reads. It refreshes every source with
+stop there and publish nothing. A run started by hand always reads; with `any_hour` it also reads Course Explorer
+outside the window (`CIS_ANY_HOUR=1`), for a catch-up when the site's data is days old, and with `skip_tests` it skips
+`make lint`, `make test` and the `docs/API.md` check, but never `tools/check_export.py`. It refreshes every source with
 `make data SOURCE=auto`, runs `make lint` and `make test`, checks `docs/API.md` against the export
 (`tools/api_docs.py`) and that the export is whole (`tools/check_export.py`: `meta.json`, `search.json`, at least 95%
 of the courses the site serves now, and no current or next term the site has from the API replaced by Wade's mirror).

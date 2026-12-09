@@ -65,6 +65,11 @@ def test_read_window_is_3am_to_7am_central(utc, left):
     assert ce.window_seconds_left(datetime.fromisoformat(utc)) == left
 
 
+def test_any_hour_gives_a_whole_window(monkeypatch):
+    monkeypatch.setenv("CIS_ANY_HOUR", "1")
+    assert ce.window_seconds_left(datetime.fromisoformat("2026-12-04T21:00:00+00:00")) == 4 * 3600
+
+
 def _no_sleep(monkeypatch):
     orig = ce.asyncio.sleep
     monkeypatch.setattr(ce.asyncio, "sleep", lambda *_: orig(0))

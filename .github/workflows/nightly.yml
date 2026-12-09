@@ -13,6 +13,14 @@ on:
       rmp_minutes:
         description: Minutes for new Rate My Professors lookups (a cold cache needs more than the nightly 20)
         default: "20"
+      any_hour:
+        description: Read Course Explorer now, outside its 3am to 7am Central window (a catch-up when the data is days old)
+        type: boolean
+        default: false
+      skip_tests:
+        description: Skip lint, tests and the docs/API.md check (the export is still checked whole before it's published)
+        type: boolean
+        default: false
 
 permissions:
   contents: read # the publish job pushes site-data with a deploy key, not this token
@@ -93,6 +101,7 @@ jobs:
           # with mode=detail; a subject that differs or fails is read course by course (README.md, "Course Explorer").
           # "detail" goes back to reading every course
           CIS_MODE: cascade
+          CIS_ANY_HOUR: ${{ inputs.any_hour && '1' || '' }} # by hand only: read outside the window
           ILLINI_TERMS: data/raw/terms.json # the step before's terms (pipeline/fetch.py)
       - name: Save RMP cache (even if later steps fail)
         if: always()
@@ -115,10 +124,12 @@ jobs:
             data/raw/mtd
           key: osm-${{ github.run_id }}
       - name: Lint and tests
+        if: ${{ !inputs.skip_tests }}
         run: make lint && make test
         env:
           PYTEST_ARGS: -n auto
       - name: Every exported file and field is in docs/API.md
+        if: ${{ !inputs.skip_tests }}
         run: python -m tools.api_docs web/public/data
       - name: The export is whole (95% of site-data's courses, and no term from the API replaced by the mirror)
         run: python -m tools.check_export web/public/data
