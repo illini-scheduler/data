@@ -74,6 +74,15 @@ def test_export_end_to_end(tmp_path):
         hist = json.loads((tmp_path / "out" / "course" / r["s"] / f"{r['n']}.json").read_text())["history"]
         online = any(h["term"] == "2027-sp" and (h["online_share"] or 0) > 0 for h in hist)
         assert r.get("onl") == (1 if online else None), (r["s"], r["n"])
+    # each next-term lecturer's best-pick inputs in the lists match their course page (web/lib/rank.ts `DegreeProf`)
+    for r in json.loads((tmp_path / "out" / "geneds.json").read_text()):
+        page = json.loads((tmp_path / "out" / "course" / r["s"] / f"{r['n']}.json").read_text())
+        assert r["pctW"] == (page["gpa"]["pct"]["W"] if page["gpa"] else None)
+        for p in r["profs"]:
+            ins = page["instructors"][p["k"]]
+            g = ins["gpa"]
+            assert (p["a"], p["w"], p["t"]) == ((g["pct"]["A"], g["pct"]["W"], g["n_terms"]) if g else (None, None, 0))
+            assert p["aw"] == ins["tre"]
     math = json.loads((tmp_path / "out" / "course" / "MATH" / "221.json").read_text())
     assert "2027-sp" not in math["terms"] and math["pattern"]["label"].startswith("Fall only")
     meta = json.loads((tmp_path / "out" / "meta.json").read_text())
@@ -89,6 +98,22 @@ def test_export_end_to_end(tmp_path):
     assert meta["live_url"].endswith("/live.json")
     assert meta["format_version"] == export.DATA_FORMAT
     assert api_docs.check_dir(tmp_path / "out") == []  # every exported field is in docs/API.md
+
+
+def test_course_summary_has_each_lecturers_score_inputs():
+    from pipeline.export import course_summary
+
+    g = {"avg_gpa": 3.2, "recent_avg_gpa": 3.3, "students": 900, "recent_students": 400, "pct_A": 0.41, "pct_W": 0.03}
+    nxt = {"sections": [{"component": "primary", "instructors": ["a|b", "new|x"], "status": ""}],
+           "n_primary": 1, "n_open": None, "status_known": False}
+    gi = {"a|b": {"delta": 0.12, "students": 300, "recent": 3.4, "avg": 3.35, "n_terms": 7,
+                  "pct": {"A": 0.5, "B": 0.3, "C": 0.1, "DF": 0.05, "W": 0.02}}}
+    out = course_summary(g, nxt, {}, gi, lambda k, raw="": k, lambda k: None, {}, {"a|b": ["2025-fa Excellent"]})
+    assert (out["pa"], out["pw"]) == (0.41, 0.03)
+    a, new = out["profs"]
+    assert (a["a"], a["w"], a["t"], a["aw"]) == (0.5, 0.02, 7, ["2025-fa Excellent"])
+    # someone with no grade history: unknown shares, no terms, no awards (web/lib/score.ts counts them as about 1 term)
+    assert (new["a"], new["w"], new["t"], new["aw"]) == (None, None, 0, [])
 
 
 def test_score_priors():

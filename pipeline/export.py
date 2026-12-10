@@ -145,6 +145,8 @@ def run(conn: sqlite3.Connection, out_dir: Path = WEB_DATA, rename: Renamer | No
 
     # ---- instructors -------------------------------------------------------------------------------------
     people = {r["instructor_key"]: dict(r) for r in conn.execute("SELECT * FROM instructors")}
+    # teaching awards per instructor, newest six, as course pages' `tre` and lists' `aw` have them
+    awards = {k: tre for k, p in people.items() if (tre := json.loads(p.get("excellent_terms") or "[]")[:6])}
     rmp = {r["rmp_id"]: dict(r) for r in conn.execute("SELECT * FROM rmp")}
     alias = load_aliases(conn)
 
@@ -322,7 +324,7 @@ def run(conn: sqlite3.Connection, out_dir: Path = WEB_DATA, rename: Renamer | No
                 "gpa": {kk: vv for kk, vv in gi.items() if kk != "raw"} if gi else None,
                 "rmp": rmp_block(k, subj, num),
                 "exam": exam.get(key, {}).get(k),
-                "tre": json.loads(people.get(k, {}).get("excellent_terms") or "[]")[:6],
+                "tre": awards.get(k, []),
                 "in_gpa_dataset": k in people and k in gpa_inst.get(key, {}),
             }
         pat = patterns.get(key)
@@ -364,7 +366,7 @@ def run(conn: sqlite3.Connection, out_dir: Path = WEB_DATA, rename: Renamer | No
         n_files += 1
         nxt = term_blocks.get(NEXT_TERM)
         summaries[f"{subj} {num}"] = course_summary(g, nxt, rec, gpa_inst.get(key, {}), display,
-                                                    lambda k, s=subj: rmp_block(k, s), raw_for)
+                                                    lambda k, s=subj: rmp_block(k, s), raw_for, awards)
         search_courses.append({
             "s": subj, "n": num, "t": title, "c": rec.get("credit_hours", "").replace(" hours.", ""),
             "g": codes, "gpa": r3(g["recent_avg_gpa"] if g and g["recent_avg_gpa"] is not None else
@@ -388,7 +390,7 @@ def run(conn: sqlite3.Connection, out_dir: Path = WEB_DATA, rename: Renamer | No
                 "s": subj, "n": num, "t": title, "codes": codes, "cats": cats,
                 "cr": credit_range(rec.get("credit_hours", "")),
                 "gpa": r3(g["recent_avg_gpa"]) if g else None, "gpaN": g["recent_students"] if g else 0,
-                "pctA": r3(g["pct_A"]) if g else None,
+                "pctA": r3(g["pct_A"]) if g else None, "pctW": r3(g["pct_W"]) if g else None,
                 "nSec": nxt["n_primary"], "nOpen": nxt["n_open"], "statusKnown": nxt["status_known"],
                 "best": best, "rmp": rmp_best, "opts": bundle_opts(secs),
                 # an online section next term: the gen-ed finder's Online filter (docs/API.md `onl`)
@@ -457,9 +459,11 @@ def run(conn: sqlite3.Connection, out_dir: Path = WEB_DATA, rename: Renamer | No
 
 
 def course_summary(g: dict | None, nxt: dict | None, rec: dict, gi: dict[str, dict], display: Any, rmp_block: Any,
-                   raw_for: dict[str, str]) -> dict:
-    """What a list of courses (the degree checklist) needs about one course: recent GPA with its sample size,
-    next-term lecture counts, the prerequisite text, and each next-term lecturer's score inputs and GPA."""
+                   raw_for: dict[str, str], awards: dict[str, list[str]] | None = None) -> dict:
+    """What a list of courses (the degree checklist) needs about one course: recent GPA with its sample size, its
+    shares of A grades and withdrawals, next-term lecture counts, the prerequisite text, and each next-term
+    lecturer's best-pick score inputs (web/lib/rank.ts `DegreeProf`): their GPA difference, own GPA, % A, % W, terms
+    taught and teaching awards, as the course page's `instructors` has them."""
     profs = []
     for k in teach_next_course(nxt) if nxt else []:
         mine = [s for s in nxt["sections"] if s["component"] == "primary" and k in s["instructors"]]  # type: ignore[index]
@@ -470,6 +474,8 @@ def course_summary(g: dict | None, nxt: dict | None, rec: dict, gi: dict[str, di
             "k": k, "name": display(k, raw_for.get(k, "")),
             "d": ig["delta"] if ig else None, "dn": ig["students"] if ig else 0,
             "g": (ig["recent"] or ig["avg"]) if ig else None,  # their own GPA in this course (degree checklist)
+            "a": ig["pct"]["A"] if ig else None, "w": ig["pct"]["W"] if ig else None,
+            "t": (ig["n_terms"] or 0) if ig else 0, "aw": (awards or {}).get(k, []),
             "rmp": [rb["rating"], rb["difficulty"], rb["would_take_again"], rb["num_ratings"]]
             if rb and rb["num_ratings"] else None,
             "open": [sum(1 for s in mine if status_open(s["status"])), len(mine)] if known else None,
@@ -478,6 +484,7 @@ def course_summary(g: dict | None, nxt: dict | None, rec: dict, gi: dict[str, di
     return {
         "gpa": r3(g["recent_avg_gpa"] if recent else g["avg_gpa"]) if g else None,  # type: ignore[index]
         "gn": (g["recent_students"] if recent else g["students"]) if g else 0,  # type: ignore[index]
+        "pa": r3(g["pct_A"]) if g else None, "pw": r3(g["pct_W"]) if g else None,  # type: ignore[index]
         "nx": int(bool(nxt and nxt["sections"])),
         "nSec": nxt["n_primary"] if nxt else 0, "nOpen": nxt["n_open"] if nxt else None,
         "known": bool(nxt and nxt["status_known"]), "pre": rec.get("prereq_text", ""), "profs": profs[:6],
