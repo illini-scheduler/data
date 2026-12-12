@@ -81,15 +81,19 @@ query they named (illini-scheduler#408). So, in `pipeline/course_explorer.py` (#
 - Every 60 seconds the crawl logs its progress: pages read, requests, answers by HTTP status, and time paused for
   `Retry-After` or a run of 202s.
 - `nightly.yml` tries once an hour from 08:23 to 11:23 UTC and reads on the first try with 90 minutes of the window
-  left ("Nightly data"); `term-watch.yml` starts at 10:23 UTC.
+  left ("Nightly data"); `term-watch.yml` starts at 11:53 UTC.
 
 **Terms roll over by themselves** (site DECISIONS D131). Before each nightly read, `python -m pipeline.terms` makes
 the newest fall or spring term Course Explorer has published (its page lists subjects) the next term, the term before
-it the current one, and the newest published winter the coming winter; the offering history is the 10 fall and
-spring terms up to the next term with the summers and winters after the first of those springs. It never goes back
+it the current one, and the newest published winter and summer the coming winter and summer (#30), read from the
+API while the mirror doesn't have them; the offering history is the 10 fall and spring terms up to the next term with
+the summers and winters after the first of those springs, and the coming ones. It never goes back
 past the pair the site serves, and a new term Wade's mirror doesn't have yet waits for a night inside the read window.
-`pipeline/fetch.py` holds only the floor. The same night, `pipeline/registrar.py` reads both terms' dates from the
-Registrar's academic calendars into `meta.json` `term_dates`.
+`pipeline/fetch.py` holds only the floor. The same night, `pipeline/registrar.py` reads the four terms' dates from the
+Registrar's academic calendars into `meta.json` `term_dates`, a summer's parts of term included. `meta.json`
+`open_terms` lists the ones students can plan: the current, next, winter and summer terms whose last day of
+instruction hasn't passed and whose sections were read (a term with no dates stays in). Course files have sections for
+each (#31, #32).
 
 A nightly reads the current and next term: one term index, one subject list per subject and one page per course,
 about 9,330 requests (2026-fa: 1 + 183 + 4,461; 2027-sp: 1 + 188 + 4,493). Before #9 and #10, `availability.yml`
@@ -106,7 +110,7 @@ answers it stops for the night.
 | Workflow | When | What |
 | --- | --- | --- |
 | `nightly.yml` | 09:00 UTC, manual | Refreshes every source, checks the export and publishes it to `site-data` (above) |
-| `term-watch.yml` | Mondays, 10:23 UTC | Opens an issue here if Course Explorer has published a newer fall or spring term and the site still hasn't moved to it (the nightly rolls over by itself: `pipeline/terms.py`, below) |
+| `term-watch.yml` | Daily, 11:53 UTC | Opens an issue here if Course Explorer has published a newer fall or spring term and the site still hasn't moved to it (the nightly rolls over by itself: `pipeline/terms.py`, below), a published summer or winter isn't in `open_terms` after 3 nights, or an open term has had no dates for 7 nights. The nights are counted in a file kept in the Actions cache |
 | `catalog.yml` | The 1st of each month | When catalog.illinois.edu moves to a new year, re-reads every program (`catalog_import --prune`), opens a pull request with what changed, runs CI on it and merges it when CI passes |
 | `citl-watch.yml` | Mondays | Opens an issue here with the diff when CITL's AP, IB, SAT or ACT tables change |
 | `data-check.yml` | The 10th of January, April, July and October | Opens the quarterly data check issue here |

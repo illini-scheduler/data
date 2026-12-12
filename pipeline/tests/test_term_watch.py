@@ -101,3 +101,45 @@ def test_main_exit_codes(tmp_path, monkeypatch):
     # once the site serves Fall 2027, the same Course Explorer is nothing to report
     monkeypatch.setattr(terms, "served_meta", lambda c: {"current_term": "2027-sp", "next_term": "2027-fa"})
     assert term_watch.main([]) == 0
+
+
+SERVED = {"current_term": "2026-fa", "next_term": "2027-sp", "open_terms": ["2027-wi", "2027-sp"],
+          "term_dates": {"2027-wi": {"end": "2027-01-15"}, "2027-sp": {"end": "2027-05-05"}}}
+
+
+def test_summer_and_winter_problems():
+    """#33: a published summer or winter that hasn't ended and isn't open, and an open term without dates."""
+    assert term_watch.session_problems(SERVED, ["2026-su", "2027-wi"], "2026-12-12") == {}
+    got = term_watch.session_problems(SERVED, ["2026-su", "2027-wi", "2027-su"], "2026-12-12")
+    assert list(got) == ["open:2027-su"] and "Summer 2027" in got["open:2027-su"]
+    ended = {**SERVED, "current_term": "2027-sp", "open_terms": ["2027-sp"]}
+    assert term_watch.session_problems(ended, ["2027-wi"], "2027-02-01") == {}  # Winter 2027 is over
+    no_dates = {**SERVED, "term_dates": {"2027-sp": {"end": "2027-05-05"}}}
+    assert list(term_watch.session_problems(no_dates, ["2027-wi"], "2026-12-12")) == ["dates:2027-wi"]
+
+
+def test_an_issue_waits_3_or_7_nights_and_a_fixed_problem_is_forgotten():
+    problems = {"open:2027-su": "not open", "dates:2027-wi": "no dates"}
+    seen, late = term_watch.overdue(problems, {}, "2027-03-10")
+    assert seen == {"open:2027-su": "2027-03-10", "dates:2027-wi": "2027-03-10"} and late == []
+    assert term_watch.overdue(problems, seen, "2027-03-12")[1] == []
+    assert term_watch.overdue(problems, seen, "2027-03-13")[1] == ["not open"]
+    assert term_watch.overdue(problems, seen, "2027-03-17")[1] == ["no dates", "not open"]
+    assert term_watch.overdue({}, seen, "2027-03-17") == ({}, [])
+
+
+def test_main_counts_nights_in_the_state_file(tmp_path, monkeypatch):
+    from pipeline import terms
+
+    pages = pages_for(False, fall_published=False)
+    pages[f"{CIS_BASE}/schedule/2027/summer.xml"] = term_page(["CS"])
+    monkeypatch.setattr(terms, "served_meta", lambda c: SERVED)
+    monkeypatch.setattr(term_watch.httpx, "Client", lambda *a, **k: client(pages))
+    state, issue, title = tmp_path / "s.json", tmp_path / "i.md", tmp_path / "t.txt"
+    args = ["--state", str(state), "--issue", str(issue), "--title", str(title)]
+    assert term_watch.main([*args, "--today", "2027-03-10"]) == 0 and not issue.exists()
+    assert term_watch.main([*args, "--today", "2027-03-13"]) == term_watch.CHANGED
+    assert "Summer 2027 is published" in issue.read_text(encoding="utf-8")
+    assert title.read_text(encoding="utf-8") == "The site's summer or winter terms are behind"
+    state.write_text("not json", encoding="utf-8")  # a broken file starts the count again
+    assert term_watch.main([*args, "--today", "2027-03-14"]) == 0

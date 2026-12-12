@@ -17,6 +17,7 @@ from .fetch import (
     CURRENT_TERM,
     HISTORY_TERMS,
     NEXT_TERM,
+    SUMMER_TERM,
     WADE_DIR,
     WINTER_TERM,
     catalog_path,
@@ -33,6 +34,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--subjects", default="all")
     ap.add_argument("--terms", default=",".join(HISTORY_TERMS))
+    coming = (WINTER_TERM, SUMMER_TERM)  # read from the API while Wade's mirror doesn't have them (#269, #30)
     ap.add_argument("--source", choices=["auto", "api", "csv"], default="auto",
                     help="Course Explorer source for the current and next term (history always uses the CSV mirror)")
     ap.add_argument("--no-rmp", action="store_true", help="skip Rate My Professors")
@@ -89,7 +91,7 @@ def main(argv: list[str] | None = None) -> int:
         dates = snapshot_dates()
         cat_path = catalog_path
         # a summer or winter Wade's mirror doesn't have is left out (the live terms come from the API, D131)
-        terms = [t for t in terms if t in (CURRENT_TERM, NEXT_TERM, WINTER_TERM) or cat_path(t).exists()]
+        terms = [t for t in terms if t in (CURRENT_TERM, NEXT_TERM, *coming) or cat_path(t).exists()]
         gpa_path, gened_path = WADE_DIR / "gpa" / "uiuc-gpa-dataset.csv", WADE_DIR / "geneds" / "gened-courses.csv"
         tre_path = WADE_DIR / "teachers-ranked-as-excellent" / "highly-ranked-instructors.csv"
         try:
@@ -111,24 +113,25 @@ def main(argv: list[str] | None = None) -> int:
     log("phase 1: Course Explorer")
     # the terms read from the API split the time budget (CIS_BUDGET_MINUTES): each takes at most its share of what's
     # left, and what it doesn't use passes to the next
-    from_api = [t for t in terms if t in (CURRENT_TERM, NEXT_TERM) or t == WINTER_TERM]
+    from_api = [t for t in terms if t in (CURRENT_TERM, NEXT_TERM, *coming)]
     for term in terms:
         src = args.source if term in (CURRENT_TERM, NEXT_TERM) else "csv"
         share = len(from_api) - from_api.index(term) if term in from_api else 1
         crawler = None
-        if term == WINTER_TERM and not cat_path(term).exists():
-            # about 90 pages: slow enough for the feed that refuses the nightly build's bursts (D11.3), and only
-            # inside the 3am to 7am Central read window (#10): outside it the first request raises PastWindow
+        if term in coming and not cat_path(term).exists():
+            # about 90 pages for a winter, more for a summer: slow enough for the feed that refuses the nightly
+            # build's bursts (D11.3), and only inside the 3am to 7am Central read window (#10): outside it the first
+            # request raises PastWindow
             left = course_explorer.read_seconds_left()
             src, crawler = "api", course_explorer.ApiCrawler(concurrency=1, refresh=True,
                                                              deadline=time.monotonic() + left)
         try:
             n, used = course_explorer.load_term(conn, term, subjects, src, cat_path(term),
                                                 dates.get(f"course-catalog/data/{term}.csv", ""), crawler, share=share)
-        except Exception as e:  # noqa: BLE001 - the coming winter is extra: the site builds without it
-            if term != WINTER_TERM:
+        except Exception as e:  # noqa: BLE001 - the coming winter and summer are extra: the site builds without them
+            if term not in coming:
                 raise
-            log(f"  {term}: not loaded, no winter.json this build ({type(e).__name__}: {e})")
+            log(f"  {term}: not loaded, not open this build ({type(e).__name__}: {e})")
             continue
         log(f"  {term}: {n} sections ({used})")
     conn.commit()
@@ -198,11 +201,12 @@ def main(argv: list[str] | None = None) -> int:
     conn.commit()
 
     log("phase 6b: term dates (the Registrar's academic calendars)")
+    dated = [CURRENT_TERM, NEXT_TERM, *coming]
     if args.fixtures:
-        term_dates = registrar.from_fixtures([CURRENT_TERM, NEXT_TERM])
+        term_dates = registrar.from_fixtures(dated)
     else:
         with httpx.Client(headers={"User-Agent": USER_AGENT}, timeout=30, follow_redirects=True) as client:
-            term_dates = registrar.run(client, [CURRENT_TERM, NEXT_TERM])
+            term_dates = registrar.run(client, dated)
     db.set_meta(conn, "term_dates", json.dumps(term_dates))
     log(f"  {', '.join(term_dates) or 'none'} read")
     conn.commit()

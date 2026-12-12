@@ -3,8 +3,9 @@ and winter term loaded.
 
 Course Explorer publishes a summer's schedule around March (Summer 2027: about March 2027), so until then the newest
 summer loaded is last year's. Most summer classes run again each year, so the page shows that summer's classes and
-says how many of the last three summers each one ran in. A new summer is loaded by adding it to
-`pipeline/fetch.py` HISTORY_TERMS (the term-watch issue says so); this module picks it up on its own.
+says how many of the last three summers each one ran in. The night Course Explorer publishes a new summer, the
+nightly build reads it from the Course Explorer API (`fetch.SUMMER_TERM`, pipeline/terms.py, #30) and this module
+exports it with `upcoming: true`; nothing is changed by hand.
 
 Winter session is one short session (part of term 1; Winter 2027 is Dec 18, 2026 to Jan 15, 2027), about 60 classes,
 nearly all online. Course Explorer lists it in the fall, while Wade's mirror adds a winter only after it's over, so the

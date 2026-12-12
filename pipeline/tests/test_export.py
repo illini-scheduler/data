@@ -100,6 +100,41 @@ def test_export_end_to_end(tmp_path):
     assert api_docs.check_dir(tmp_path / "out") == []  # every exported field is in docs/API.md
 
 
+def test_open_summer_and_winter_sections_are_exported(tmp_path, monkeypatch):
+    """#32: course files have sections for every open term, a course offered only in an open winter gets one, and
+    search.json `nx` and `cu` keep meaning the next and current term."""
+    from pipeline.tests.test_summer import course, section
+
+    conn = db.connect(tmp_path / "t.db")
+    for term in ("2026-fa", "2027-sp"):
+        c, s = course_explorer.parse_catalog_csv(FIXTURES / "course-catalog" / f"{term}.csv")
+        course_explorer.store(conn, term, c, s, "wade-course-catalog", "2026-10-30T00:00:00-05:00")
+    for term, label in (("2027-wi", "Winter 2027"), ("2027-su", "Summer 2027")):
+        conn.execute("INSERT INTO terms VALUES (?,?,?,?,?,?)", (term, int(term[:4]), label.split()[0].lower(), label,
+                                                                 "cis-api", "2026-12-12T04:00:00-06:00"))
+    course(conn, "2027-wi", "XYZW", "101", "Winter Only")
+    section(conn, "2027-wi", "90001", "XYZW", "101", typ="ONL", pot="1")
+    course(conn, "2027-su", "RHET", "105", "Principles of Writing")
+    section(conn, "2027-su", "90002", "RHET", "105", typ="LCD", pot="S2")
+    db.set_meta(conn, "term_dates", json.dumps({"2027-wi": {"end": "2027-01-15"}, "2027-su": {"end": "2027-08-05"},
+                                                "2026-fa": {"end": "2026-12-09"}, "2027-sp": {"end": "2027-05-05"}}))
+    monkeypatch.setattr(export, "SUMMER_TERM", "2027-su")
+    monkeypatch.setattr(export, "WINTER_TERM", "2027-wi")
+    export.run(conn, tmp_path / "out", today="2026-12-12")
+    out = tmp_path / "out"
+    meta = json.loads((out / "meta.json").read_text())
+    assert meta["open_terms"] == ["2027-wi", "2027-sp", "2027-su"]
+    winter = json.loads((out / "course" / "XYZW" / "101.json").read_text())
+    assert list(winter["terms"]) == ["2027-wi"] and winter["terms"]["2027-wi"]["sections"][0]["part"] == "1"
+    rhet = json.loads((out / "course" / "RHET" / "105.json").read_text())
+    assert rhet["terms"]["2027-su"]["label"] == "Summer 2027"
+    assert [s["part"] for s in rhet["terms"]["2027-su"]["sections"]] == ["S2"]
+    assert "2026-fa" in rhet["terms"]  # the current term stays, though it has ended
+    found = {(c["s"], c["n"]): c for c in json.loads((out / "search.json").read_text())["courses"]}
+    assert (found[("XYZW", "101")]["nx"], found[("XYZW", "101")]["cu"]) == (0, 0)
+    assert found[("RHET", "105")]["nx"] == 1
+
+
 def test_course_summary_has_each_lecturers_score_inputs():
     from pipeline.export import course_summary
 

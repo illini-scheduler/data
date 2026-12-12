@@ -1,10 +1,11 @@
-# Weekly check that the site has rolled over to the newest term Course Explorer publishes (pipeline/term_watch.py,
+# Daily check that the site has rolled over to the newest term Course Explorer publishes (pipeline/term_watch.py,
 # issue #33). The nightly build rolls over by itself (pipeline/terms.py, site DECISIONS D131); this opens one issue only
-# when a newer fall or spring term is published and the site still hasn't moved to it. It never changes the terms.
+# when a newer fall or spring term is published and the site still hasn't moved to it, a published summer or winter
+# isn't open after 3 nights, or an open term's calendar couldn't be read for 7 nights. It never changes the terms.
 name: New term check
 on:
   schedule:
-    - cron: "23 10 * * 1" # Mondays 10:23 UTC, inside Course Explorer's 3am to 7am Central window (#10)
+    - cron: "53 11 * * *" # 11:53 UTC, after the nightly's last try and inside Course Explorer's 3am to 7am Central window (#10)
   workflow_dispatch:
 
 permissions:
@@ -20,14 +21,20 @@ jobs:
       - uses: actions/setup-python@v7
         with: { python-version: "3.11", cache: pip }
       - run: pip install -r requirements.txt
+      # when each summer or winter problem was first seen, so an issue waits for 3 or 7 nights (a lost file restarts it)
+      - uses: actions/cache/restore@v6
+        with: { path: term-watch.json, key: "term-watch-${{ github.run_id }}", restore-keys: term-watch- }
       - name: Is a newer term published than the one the site serves?
         id: check
         run: |
           set +e
-          python -m pipeline.term_watch --issue issue.md --title title.txt
+          python -m pipeline.term_watch --issue issue.md --title title.txt --state term-watch.json
           code=$?
           echo "code=$code" >> "$GITHUB_OUTPUT"
           [ "$code" -eq 0 ] || [ "$code" -eq 10 ] # 10 = not rolled over; anything else is an error and fails the job
+      - uses: actions/cache/save@v6
+        if: hashFiles('term-watch.json') != ''
+        with: { path: term-watch.json, key: "term-watch-${{ github.run_id }}" }
       - name: Open an issue (unless one for this term is already open)
         if: steps.check.outputs.code == '10'
         env:
