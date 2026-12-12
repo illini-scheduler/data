@@ -15,11 +15,22 @@ The calendars index links each term's page by its name ("Fall 2026"). A page nam
 - `breaks`: rows between the first and last day naming an all-campus holiday ("Labor Day (all-campus holiday) - no
   classes") or a break ("Fall Break", "Spring Break"), named by their words before the parenthesis or dash
 
-A term whose page can't be found or is missing one of the four dates is left out; the site then uses its hand copy or
-an estimate it labels as one. Fall and spring only: summer and winter classes have their own dates in Course Explorer.
+A summer or winter page (#31) has no halves. Read instead:
+
+- `start`, `end`: the rows "First day of instruction for ... POT 1 ..." (a winter's "for Winter classes") and "Last day
+  of instruction for ... POT 1 ..." (a winter's "Last day of instruction and final examinations")
+- `parts`: each part of term a "First day of instruction for POTs S2 and S2A" row names, with the "Last day of
+  instruction for ..." row naming it: `{"S2": [first, last]}`. A winter has none
+- `breaks`: as above, and a winter's "Holiday (no Winter classes)"
+
+A winter's December dates are in the year before its name (Winter 2027 starts 12/18/2026).
+
+A term whose page can't be found or is missing one of its dates is left out; the site then uses its hand copy or an
+estimate it labels as one, and a summer or winter stays open without dates (pipeline/terms.py).
 
     python -m pipeline.registrar 2026-fa 2027-sp    print what the pages say
-    python -m pipeline.registrar --save-fixtures    save the index and those two pages to fixtures/registrar/
+    python -m pipeline.registrar --save-fixtures 2026-fa 2027-sp 2027-wi 2027-su
+                                                    save the index and those pages to fixtures/registrar/
 """
 
 from __future__ import annotations
@@ -45,7 +56,8 @@ _MONTH = "(" + "|".join(m.title() for m in MONTHS) + ")"
 _DATE_ROW = re.compile(rf"^{_MONTH} (\d{{1,2}})(?: ?- ?(?:{_MONTH} )?(\d{{1,2}}))?(?: at .*)?$")
 _SLASH = re.compile(r"(\d{1,2})/(\d{1,2})/(\d{4})")
 _AFTER_BREAK = re.compile(r"^Classes begin \d+/\d+/\d{4} after spring break", re.I)
-_BREAK = re.compile(r"^([A-Z][\w.' ]*?)(?: \(all-campus holiday\).*| Break)$")
+_BREAK = re.compile(r"^([A-Z][\w.' ]*?)(?:,? observed)?(?: \((?:all[- ]campus holiday|no Winter classes)\).*| Break)$")
+_POTS = re.compile(r"(First|Last) day of instruction for (?:for )?POTs? ([^.]*)")
 
 
 def lines(page: str) -> list[str]:
@@ -71,15 +83,19 @@ def _iso(year: int, month: str, day: str) -> str:
     return date(year, MONTHS.index(month.lower()) + 1, int(day)).isoformat()
 
 
-def rows(text: list[str], year: int) -> list[tuple[str, str, str]]:
-    """(first day, last day, what) for each dated row; a row's words run until the next date."""
+def rows(text: list[str], year: int, winter: bool = False) -> list[tuple[str, str, str]]:
+    """(first day, last day, what) for each dated row; a row's words run until the next date. For a winter term,
+    August to December are in the year before."""
+    def iso(month: str, day: str) -> str:
+        return _iso(year - 1 if winter and MONTHS.index(month.lower()) >= 7 else year, month, day)
+
     out: list[tuple[str, str, str]] = []
     for ln in text:
         m = _DATE_ROW.match(ln)
         if m:
             m1, d1, m2, d2 = m.groups()
-            first = _iso(year, m1, d1)
-            out.append((first, _iso(year, m2 or m1, d2) if d2 else first, ""))
+            first = iso(m1, d1)
+            out.append((first, iso(m2 or m1, d2) if d2 else first, ""))
         elif out:
             first, last, what = out[-1]
             out[-1] = (first, last, f"{what} {ln}".strip())
@@ -92,6 +108,8 @@ def _slash_dates(s: str) -> list[str]:
 
 def parse(page: str, term: str, url: str = "", read_on: str = "") -> dict[str, Any] | None:
     """The term's dates from its calendar page, or None when one of the four dates isn't there."""
+    if term.endswith(("-su", "-wi")):
+        return parse_session(page, term, url, read_on)
     year = int(term[:4])
     text = lines(page)
     a_line = next((ln for ln in text if re.match(r"^A ?= ?first 8 weeks", ln)), "")
@@ -106,18 +124,43 @@ def parse(page: str, term: str, url: str = "", read_on: str = "") -> dict[str, A
     b_start = b_start or (resume[0] if resume else None) or (b_dates[0] if b_dates else None)
     if not (start and end and a_end and b_start):
         return None
-    breaks = []
+    return {"start": start, "end": end, "a_end": a_end, "b_start": b_start, "breaks": _breaks(table, start, end),
+            "source": url, "read_on": read_on}
+
+
+def _breaks(table: list[tuple[str, str, str]], start: str, end: str) -> list[list[str]]:
+    out = []
     for first, last, what in table:
         m = _BREAK.match(what)
         if m and start <= first <= end:
-            name = m.group(1) if "all-campus holiday" in what else f"{m.group(1)} Break"
-            breaks.append([first, last, name])
-    return {"start": start, "end": end, "a_end": a_end, "b_start": b_start, "breaks": breaks, "source": url,
+            out.append([first, last, f"{m.group(1)} Break" if what.endswith(" Break") else m.group(1)])
+    return out
+
+
+def parse_session(page: str, term: str, url: str = "", read_on: str = "") -> dict[str, Any] | None:
+    """A summer's or winter's dates from its calendar page, or None when its first or last day isn't there."""
+    winter = term.endswith("-wi")
+    table = rows(lines(page), int(term[:4]), winter)
+    firsts: dict[str, str] = {}
+    lasts: dict[str, str] = {}
+    for first, _, what in table:
+        for which, pots in _POTS.findall(what):
+            for code in re.findall(r"\b(?:[A-Z][A-Z0-9]*|\d+)\b", pots):
+                (firsts if which == "First" else lasts).setdefault(code, first)
+    if winter:
+        start = next((f for f, _, w in table if w.startswith("First day of instruction for Winter")), None)
+        end = next((f for f, _, w in table if w.startswith("Last day of instruction")), None)
+    else:
+        start, end = firsts.get("1"), lasts.get("1")
+    if not (start and end):
+        return None
+    parts = {code: [firsts[code], lasts[code]] for code in firsts if code in lasts}
+    return {"start": start, "end": end, "parts": parts, "breaks": _breaks(table, start, end), "source": url,
             "read_on": read_on}
 
 
 def run(client: Any, terms: list[str], today: str | None = None) -> dict[str, dict[str, Any]]:
-    """{term: dates} for each fall or spring term in `terms` whose calendar could be read."""
+    """{term: dates} for each term in `terms` whose calendar could be read."""
     today = today or date.today().isoformat()
     out: dict[str, dict[str, Any]] = {}
     try:
@@ -128,7 +171,8 @@ def run(client: Any, terms: list[str], today: str | None = None) -> dict[str, di
         print(f"warn: the Registrar's calendars index couldn't be read ({e}); no term_dates", file=sys.stderr)
         return out
     for term in terms:
-        if not term.endswith(("-fa", "-sp")) or term not in pages:
+        if term not in pages:
+            print(f"warn: the calendars index doesn't link {term_label(term)}", file=sys.stderr)
             continue
         try:
             r = client.get(pages[term])

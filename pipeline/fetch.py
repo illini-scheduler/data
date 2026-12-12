@@ -39,6 +39,9 @@ DEFAULT_NEXT_TERM = "2027-sp"
 # The coming winter session (Winter 2027 runs Dec 18, 2026 to Jan 15, 2027). Wade's mirror adds a winter only after
 # it's over, so this one is read from the Course Explorer API like the current and next term (#269).
 DEFAULT_WINTER_TERM = "2027-wi"
+# The newest published summer (#30). Course Explorer publishes a summer around March and Wade's mirror adds it only
+# after it's over, so a summer the mirror doesn't have is read from the API too.
+DEFAULT_SUMMER_TERM = "2026-su"
 
 _tonight = _terms.read(os.environ.get("ILLINI_TERMS"))
 # Terms used for offering history (Phase 4): the last 10 fall and spring terms with the summers and winters between
@@ -46,6 +49,7 @@ HISTORY_TERMS = list(_tonight.history) if _tonight else DEFAULT_HISTORY_TERMS
 CURRENT_TERM = _tonight.current if _tonight else DEFAULT_CURRENT_TERM
 NEXT_TERM = _tonight.next if _tonight else DEFAULT_NEXT_TERM
 WINTER_TERM = _tonight.winter if _tonight else DEFAULT_WINTER_TERM
+SUMMER_TERM = _tonight.summer if _tonight else DEFAULT_SUMMER_TERM
 
 def catalog_path(term: str) -> Path:
     return WADE_DIR / "course-catalog" / "data" / f"{term}.csv"

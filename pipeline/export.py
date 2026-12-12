@@ -15,19 +15,23 @@ import os
 import re
 import shutil
 import sqlite3
+import sys
 from collections import defaultdict
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from .buildings import CREDIT as BUILDINGS_CREDIT
 from .buildings import export_rows as building_rows
 from .config import WEB_DATA
-from .fetch import CURRENT_TERM, NEXT_TERM
+from .course_explorer import CENTRAL
+from .fetch import CURRENT_TERM, NEXT_TERM, SUMMER_TERM, WINTER_TERM
 from .materials_text import ICLICKER_GUIDE, ICLICKER_NOTES
 from .names import alias_key, load_aliases, parse_name, term_order
 from .offerings import pattern_code
 from .renumbered import Renamer
 from .rmp import course_code, fits_subject
+from .terms import Terms, open_terms
 from .transit import export_doc as transit_doc
 
 REPO_URL = "https://github.com/illini-scheduler/illini-scheduler"
@@ -132,8 +136,10 @@ def load_profile(js: str | None) -> dict | None:
     return p if any(v["value"] != "unknown" for v in p.values()) else None
 
 
-def run(conn: sqlite3.Connection, out_dir: Path = WEB_DATA, rename: Renamer | None = None) -> str:
-    """`rename`: the renumbered courses the earlier stages merged (#29), to label old terms and redirect old pages."""
+def run(conn: sqlite3.Connection, out_dir: Path = WEB_DATA, rename: Renamer | None = None,
+        today: str | None = None) -> str:
+    """`rename`: the renumbered courses the earlier stages merged (#29), to label old terms and redirect old pages.
+    `today`: the date in Central time (default tonight's), for which terms are still open."""
     rn = rename or Renamer(())
     conn.row_factory = sqlite3.Row
     if out_dir.exists():
@@ -141,7 +147,13 @@ def run(conn: sqlite3.Connection, out_dir: Path = WEB_DATA, rename: Renamer | No
     (out_dir / "course").mkdir(parents=True)
     meta_rows = {r["key"]: r["value"] for r in conn.execute("SELECT key, value FROM meta")}
     terms = {r["term"]: dict(r) for r in conn.execute("SELECT * FROM terms")}
-    live_terms = [t for t in (CURRENT_TERM, NEXT_TERM) if t in terms]
+    # the terms students can plan (meta.json `open_terms`, #31): sections are exported for those and the current term
+    tonight = Terms(CURRENT_TERM, NEXT_TERM, WINTER_TERM, SUMMER_TERM, ())
+    today = today or datetime.now(CENTRAL).date().isoformat()
+    open_list, open_notes = open_terms(tonight, json.loads(meta_rows.get("term_dates") or "{}"), today, set(terms))
+    for n in open_notes:
+        print(f"note: {n}", file=sys.stderr)
+    live_terms = sorted({t for t in (CURRENT_TERM, NEXT_TERM) if t in terms} | set(open_list), key=term_order)
 
     # ---- instructors -------------------------------------------------------------------------------------
     people = {r["instructor_key"]: dict(r) for r in conn.execute("SELECT * FROM instructors")}
@@ -294,6 +306,8 @@ def run(conn: sqlite3.Connection, out_dir: Path = WEB_DATA, rename: Renamer | No
         inst_keys: dict[str, set[str]] = defaultdict(set)
         for t in live_terms:
             secs = sections[key].get(t, [])
+            if not secs and t not in (CURRENT_TERM, NEXT_TERM):
+                continue  # an open summer or winter only where the course has sections
             if not secs and t not in recs:
                 continue
             known = any(s["status"] for s in secs)
@@ -425,6 +439,7 @@ def run(conn: sqlite3.Connection, out_dir: Path = WEB_DATA, rename: Renamer | No
     meta = {
         "format_version": DATA_FORMAT,
         "built_at": meta_rows.get("built_at"), "current_term": CURRENT_TERM, "next_term": NEXT_TERM,
+        "open_terms": open_list,
         "terms": {t: {k: terms[t][k] for k in ("label", "source", "checked_at")} for t in live_terms},
         "gpa": {"window": meta_rows.get("gpa_window", "").split(","), "recent": recent_terms,
                 "snapshot": meta_rows.get("gpa_snapshot")},
@@ -452,8 +467,9 @@ def run(conn: sqlite3.Connection, out_dir: Path = WEB_DATA, rename: Renamer | No
     ib += ", " + export_ap_credit(conn, out_dir, kind=TEST)
     from .summer import export as export_summer
 
-    summer = export_summer(conn, out_dir, tuple(live_terms), keys)  # `page` means a course file was written
-    winter = export_summer(conn, out_dir, tuple(live_terms), keys, season="wi")
+    regular = tuple(t for t in (CURRENT_TERM, NEXT_TERM) if t in terms)
+    summer = export_summer(conn, out_dir, regular, keys)  # `page` means a course file was written
+    winter = export_summer(conn, out_dir, regular, keys, season="wi")
     return (f"{n_files} course files, {len(gened_rows)} gen-ed rows, {len(inst_index)} instructors, {deg}, {ap}, "
             f"{ib}, {summer}, {winter} -> {out_dir}")
 
