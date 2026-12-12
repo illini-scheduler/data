@@ -14,7 +14,7 @@ illini-scheduler#337.
 | `pipeline/` | Python 3.11+: ingest (`course_explorer.py`, `gpa.py`, `rmp.py`...), instructor matching (`names.py`), degree and credit data (`degrees.py`, `catalog_import.py`, `ap_credit.py`), `export.py`, and `run.py`, which runs it all. Tests in `pipeline/tests/` |
 | `data/` | Hand-kept data, committed: `degrees/*.yaml`, `ap-credit/`, `ib-credit/`, `test-credit/`, `notes/`, `buildings.csv`, `name_overrides.csv`, `renumbered.csv`. Generated, never committed: `illini.db`, `raw/` |
 | `fixtures/` | Real data saved from each source for offline tests. Never written by hand ([fixtures/README.md](fixtures/README.md)) |
-| `docs/` | `DEGREE-DATA.md`, `AP-CREDIT.md` and `REDDIT.md`: the hand-kept data formats and the Reddit job. Every exported file and field is documented in the site repository's [docs/API.md](https://github.com/illini-scheduler/illini-scheduler/blob/main/docs/API.md); `tools/api_docs.py` checks the export against it (from `site/`) |
+| `docs/` | `DEGREE-DATA.md` and `AP-CREDIT.md`: the hand-kept data formats. Every exported file and field is documented in the site repository's [docs/API.md](https://github.com/illini-scheduler/illini-scheduler/blob/main/docs/API.md); `tools/api_docs.py` checks the export against it (from `site/`) |
 | `site/` | A shallow clone of the site's repository (`make site`, git ignores it). The pipeline reads `web/lib/terms.ts` and `web/lib/search.ts` from it, and the tests read `docs/API.md`; `SITE_DIR` points elsewhere |
 
 ## Commands
@@ -110,7 +110,6 @@ answers it stops for the night.
 | `catalog.yml` | The 1st of each month | When catalog.illinois.edu moves to a new year, re-reads every program (`catalog_import --prune`), opens a pull request with what changed, runs CI on it and merges it when CI passes |
 | `citl-watch.yml` | Mondays | Opens an issue here with the diff when CITL's AP, IB, SAT or ACT tables change |
 | `data-check.yml` | The 10th of January, April, July and October | Opens the quarterly data check issue here |
-| `reddit.yml` | Sundays | r/UIUC course and instructor signal (docs/REDDIT.md), once the Reddit secrets are set |
 | `fetch-data.yml` | Manual | Refreshes `fixtures/` from the live sources and pushes it to `data/refresh-fixtures` for a pull request |
 | `ci.yml` | Every push and pull request | ruff, mypy, pytest; branch names |
 | `publish-check.yml` | Manual | Checks `nightly.yml`'s deploy key can still force-push past the ruleset, on a scratch branch |
