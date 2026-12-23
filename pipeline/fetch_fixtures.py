@@ -13,12 +13,11 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import json
 from datetime import UTC, datetime
 
 import httpx
 
-from .config import FIXTURES, RAW, REFERENCE_COURSES, USER_AGENT
+from .config import FIXTURES, RAW, REFERENCE_COURSES, USER_AGENT, write_json
 from .course_explorer import ApiCrawler, term_parts
 from .fetch import CURRENT_TERM, NEXT_TERM
 from .rmp import SCHOOL_NAME, SCHOOL_QUERY, TEACHER_QUERY, RmpClient
@@ -67,13 +66,13 @@ def _rmp() -> list[str]:
     client = RmpClient(RAW / "rmp")
     out_dir = FIXTURES / "rmp"
     school = client._post(SCHOOL_QUERY, {"query": {"text": SCHOOL_NAME}})
-    (out_dir / "school_search.json").write_text(json.dumps(school, indent=1) + "\n", encoding="utf-8")
+    write_json(out_dir / "school_search.json", school, pretty=True)
     written = ["school_search.json"]
     school_id = client.find_school()
     for text in RMP_SEARCHES:
         data = client._post(TEACHER_QUERY, {"query": {"text": text, "schoolID": school_id}})
         name = f"teacher_search_{text.lower()}.json"
-        (out_dir / name).write_text(json.dumps(data, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+        write_json(out_dir / name, data, pretty=True)
         written.append(name)
     return written
 

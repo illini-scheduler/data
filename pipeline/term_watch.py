@@ -23,15 +23,16 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-import time
 from datetime import date, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 import httpx
 
-from .config import CIS_BASE, USER_AGENT
+from .config import CIS_BASE, USER_AGENT, write_json
 from .course_explorer import CENTRAL, SEASON_CODE, parse_index_xml, term_label, term_parts, term_sort_key
+from .retry import retryable, with_retries
 
 CHANGED = 10
 NIGHTS_NOT_OPEN = 3  # a published summer or winter missing from open_terms
@@ -40,15 +41,13 @@ NIGHTS_NO_DATES = 7  # an open term without its Registrar calendar dates
 
 def get(client: Any, url: str, tries: int = 3, wait: float = 20) -> bytes | None:
     """GET with a few patient retries: Course Explorer answers HTTP 202 while it builds a page (D10.3). None = 404."""
-    for i in range(tries):
-        r = client.get(url)
-        if r.status_code == 200:
-            return bytes(r.content)
-        if r.status_code == 404:
-            return None
-        if i < tries - 1:
-            time.sleep(wait)
-    raise RuntimeError(f"{url}: HTTP {r.status_code} after {tries} tries")
+    r = with_retries(partial(client.get, url), tries=tries, wait=wait)
+    if r.status_code == 200:
+        return bytes(r.content)
+    if r.status_code == 404:
+        return None
+    tried = f" after {tries} tries" if retryable(r.status_code) else ""
+    raise RuntimeError(f"{url}: HTTP {r.status_code}{tried}")
 
 
 def _need(data: bytes | None, url: str) -> bytes:
@@ -197,7 +196,7 @@ def main(argv: list[str] | None = None) -> int:
         seen = {}
     problems = session_problems(meta, published, today)
     seen, late = overdue(problems, seen, today)
-    state.write_text(json.dumps(seen, indent=1), encoding="utf-8")
+    write_json(state, seen, pretty=True)
     print(f"Published summers and winters: {', '.join(published) or 'none'}; open terms "
           f"{', '.join(meta.get('open_terms') or []) or 'none'}. Problems (first seen): "
           f"{', '.join(f'{k} {v}' for k, v in seen.items()) or 'none'}.")

@@ -97,7 +97,7 @@ def test_fetch_downloads_then_uses_the_fresh_cache(tmp_path):
 
     cache, stamp = tmp_path / "g.zip", tmp_path / "fetched.json"
     assert transit.fetch(cache, stamp, transport=httpx.MockTransport(handler)) == cache
-    assert json.loads(stamp.read_text())["fetched_at"] and len(calls) == 1
+    assert json.loads(stamp.read_text(encoding="utf-8"))["fetched_at"] and len(calls) == 1
     transit.fetch(cache, stamp, transport=httpx.MockTransport(handler))
     assert len(calls) == 1  # fresh: no second download
 

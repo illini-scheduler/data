@@ -21,6 +21,7 @@ import time
 from collections import defaultdict
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
@@ -28,6 +29,7 @@ from urllib.parse import urlsplit
 from urllib.robotparser import RobotFileParser
 
 from .config import DATA, RAW, USER_AGENT
+from .retry import with_retries
 
 PAGES_CSV = DATA / "course-pages.csv"
 CACHE = RAW / "course-pages"
@@ -436,7 +438,8 @@ class Fetcher:
             return None
         self._wait()
         try:
-            r = self._client().get(url)
+            # one retry only: a dead course site would hold up the build, and it adds nothing anyway
+            r = with_retries(partial(self._client().get, url), tries=2)
         except Exception:  # noqa: BLE001 - a page that can't be read this build adds nothing
             return None
         path.parent.mkdir(parents=True, exist_ok=True)

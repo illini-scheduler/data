@@ -39,7 +39,7 @@ from typing import Any
 import httpx
 
 from . import buildings, db
-from .config import RAW, USER_AGENT
+from .config import RAW, USER_AGENT, write_json
 
 GTFS_URL = "https://developer.mtd.org/gtfs/google_transit.zip"
 CACHE = RAW / "mtd" / "google_transit.zip"
@@ -64,7 +64,7 @@ def metres(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
 def fetch(cache: Path = CACHE, stamp: Path = STAMP, max_age_days: float = CACHE_DAYS, transport: Any = None) -> Path:
     """The cached feed if it's fresh, else a new download; a stale copy when MTD can't be reached."""
     try:
-        when = datetime.fromisoformat(json.loads(stamp.read_text())["fetched_at"])
+        when = datetime.fromisoformat(json.loads(stamp.read_text(encoding="utf-8"))["fetched_at"])
     except (OSError, ValueError, KeyError, TypeError):
         when = datetime.fromtimestamp(0, UTC)
     if cache.exists() and datetime.now(UTC) - when < timedelta(days=max_age_days):
@@ -83,7 +83,7 @@ def fetch(cache: Path = CACHE, stamp: Path = STAMP, max_age_days: float = CACHE_
     tmp = cache.with_suffix(".part")
     tmp.write_bytes(r.content)
     tmp.replace(cache)
-    stamp.write_text(json.dumps({"fetched_at": datetime.now(UTC).isoformat(timespec="seconds")}))
+    write_json(stamp, {"fetched_at": datetime.now(UTC).isoformat(timespec="seconds")})
     return cache
 
 

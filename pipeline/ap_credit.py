@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import datetime as dt
 import itertools
-import json
 import re
 import sqlite3
 import sys
@@ -30,7 +29,7 @@ from typing import Any
 
 import yaml
 
-from .config import DATA
+from .config import DATA, write_json
 
 AP_DIR = DATA / "ap-credit"
 IB_DIR = DATA / "ib-credit"
@@ -255,7 +254,7 @@ def export(conn: sqlite3.Connection, out_dir: Path, directory: Path | None = Non
     known = set(catalog_from_db(conn))
     for y in years:
         y["unknown"] = sorted(credited_codes(y) - known)
-    (out_dir / kind.out_file).write_text(json.dumps({"years": years}, separators=(",", ":")), encoding="utf-8")
+    write_json(out_dir / kind.out_file, {"years": years})
     return f"{len(years)} {kind.name} credit table(s)"
 
 

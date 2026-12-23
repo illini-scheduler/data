@@ -21,6 +21,7 @@ import html
 import re
 import sys
 import time
+from functools import partial
 from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin, urlparse
@@ -31,6 +32,7 @@ from lxml import html as lhtml
 
 from .config import RAW, USER_AGENT
 from .degrees import DEGREES_DIR, DegreeError, validate
+from .retry import with_retries
 
 CATALOG = "https://catalog.illinois.edu"
 INDEX = f"{CATALOG}/undergraduate/"
@@ -222,7 +224,7 @@ def fetch_all(urls: list[str], delay: float = 1.0, offline: bool = False, client
                 continue
             if http is None:
                 continue
-            r = http.get(u)
+            r = with_retries(partial(http.get, u))
             if r.status_code == 200:
                 path.write_bytes(r.content)
                 out[u] = r.content

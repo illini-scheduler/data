@@ -179,7 +179,7 @@ def test_load_finals_reads_due_courses_and_writes_the_table(tmp_path, monkeypatc
     assert asked == [] and conn.execute("SELECT COUNT(*) FROM final_exams").fetchone()[0] == 8 + len(
         ce.parse_final_exams_xml((XML / "2026-fa_STAT107_finalexam.xml").read_bytes())) + len(
         ce.parse_final_exams_xml((XML / "2026-fa_RHET105_finalexam.xml").read_bytes()))
-    saved = json.loads((tmp_path / "2026-fa.json").read_text())
+    saved = json.loads((tmp_path / "2026-fa.json").read_text(encoding="utf-8"))
     assert saved["CS 124"] == {"checked": "2026-12-05T09:30:00+00:00", "rows": []}
 
 
@@ -193,7 +193,7 @@ def test_load_finals_stops_when_the_terms_finals_arent_public(tmp_path, monkeypa
     now = datetime(2026, 12, 5, 9, tzinfo=UTC)
     ce.load_finals(conn, "2026-fa", None, ce.ApiCrawler(cache_dir=tmp_path), now, tmp_path)
     assert len(asked) == 3  # the probe only
-    assert json.loads((tmp_path / "2026-fa.json").read_text()) == {}  # nothing recorded: tried again tomorrow
+    assert json.loads((tmp_path / "2026-fa.json").read_text(encoding="utf-8")) == {}  # nothing: tried again tomorrow
 
 
 def test_finals_stop_on_a_run_of_202s(tmp_path, monkeypatch):

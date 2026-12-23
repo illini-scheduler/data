@@ -29,7 +29,7 @@ from typing import Any
 import httpx
 
 from . import db
-from .config import DATA, RAW, USER_AGENT
+from .config import DATA, RAW, USER_AGENT, write_json
 
 ALIASES = DATA / "buildings.csv"
 CACHE = RAW / "osm" / "campus.json"
@@ -93,7 +93,7 @@ class Place:
 
 def load_osm(path: Path) -> tuple[list[Place], str]:
     """Places from a saved Overpass answer, and the OSM data's timestamp."""
-    doc = json.loads(path.read_text())
+    doc = json.loads(path.read_text(encoding="utf-8"))
     out = []
     for e in doc.get("elements", []):
         tags = e.get("tags", {})
@@ -170,7 +170,7 @@ class Locator:
 def fetched_at(cache: Path) -> datetime:
     """When the cached answer was fetched; the epoch (always stale) if the file doesn't say or can't be read."""
     try:
-        return datetime.fromisoformat(json.loads(cache.read_text())["fetched_at"])
+        return datetime.fromisoformat(json.loads(cache.read_text(encoding="utf-8"))["fetched_at"])
     except (OSError, ValueError, KeyError, TypeError):
         return datetime.fromtimestamp(0, UTC)
 
@@ -193,11 +193,8 @@ def fetch(cache: Path = CACHE, max_age_days: float = CACHE_DAYS, transport: Any 
             except (httpx.HTTPError, ValueError) as e:
                 errors.append(f"{url}: {e.__class__.__name__}")
                 continue
-            cache.parent.mkdir(parents=True, exist_ok=True)
-            tmp = cache.with_suffix(".part")
             doc["fetched_at"] = datetime.now(UTC).isoformat(timespec="seconds")
-            tmp.write_text(json.dumps(doc))
-            tmp.replace(cache)
+            write_json(cache, doc)
             return cache
     if cache.exists():
         return cache
@@ -271,7 +268,7 @@ def export_rows(conn: sqlite3.Connection) -> dict[str, dict]:
 def save_fixture(conn: sqlite3.Connection, osm_path: Path, out: Path, aliases: dict[str, Alias]) -> int:
     """fixtures/osm/campus.json: the OSM elements the stored names and every alias row point at, plus every other
     element sharing one of their names (so the tie-break is tested), with only the tags the locator reads."""
-    doc = json.loads(osm_path.read_text())
+    doc = json.loads(osm_path.read_text(encoding="utf-8"))
     ids = {r[0] for r in conn.execute("SELECT osm_id FROM buildings")}
     places, _ = load_osm(osm_path)
     loc = Locator(places, aliases)
@@ -284,9 +281,7 @@ def save_fixture(conn: sqlite3.Connection, osm_path: Path, out: Path, aliases: d
             slim = {k: v for k, v in e.items() if k in ("type", "id", "lat", "lon", "center")}
             slim["tags"] = {k: v for k, v in e.get("tags", {}).items() if k in keep}
             els.append(slim)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps({"osm3s": doc.get("osm3s", {}), "elements": els}, indent=0, ensure_ascii=False) + "\n",
-                   encoding="utf-8")
+    write_json(out, {"osm3s": doc.get("osm3s", {}), "elements": els}, pretty=True)
     return len(els)
 
 

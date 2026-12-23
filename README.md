@@ -126,8 +126,8 @@ repository on 2026-11-30 (illini-scheduler#338).
 Technology Services, who run Course Explorer, asked on 2026-12-04 that outside apps not keep the seat status of
 thousands of sections in sync (illini-scheduler#408, the site's DECISIONS D114). So nothing here reads seat status:
 `live-seats.yml`, `availability.yml` and their code were removed (#9), and their `live-seats` and `availability`
-branches deleted. The export keeps the seat fields in the format, empty: every term's `status_known` is false,
-`seat-events.json` is `[]` and the course feeds have no items. The site's "Check seats now" reads one course's page
+branches deleted. Format 2 dropped the empty seat fields from the export (#35); the course feeds are still written,
+with no items. The site's "Check seats now" reads one course's page
 when a student asks (illini-scheduler#410).
 
 ## Rules

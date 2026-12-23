@@ -23,7 +23,7 @@ from typing import Any
 
 from .buildings import CREDIT as BUILDINGS_CREDIT
 from .buildings import export_rows as building_rows
-from .config import WEB_DATA
+from .config import WEB_DATA, write_json
 from .course_explorer import CENTRAL
 from .fetch import CURRENT_TERM, NEXT_TERM, SUMMER_TERM, WINTER_TERM
 from .materials_text import ICLICKER_GUIDE, ICLICKER_NOTES
@@ -40,13 +40,12 @@ SITE_URL = os.environ.get("SITE_URL", "https://illini-scheduler.github.io/illini
 # until a format change removes it (illini-scheduler docs/API.md).
 LIVE_URL = os.environ.get(
     "LIVE_SEATS_URL", "https://raw.githubusercontent.com/illini-scheduler/data/live-seats/live.json")
-RECENT_EVENT_DAYS = 7  # "Just opened" page window
 ONLINE_TYPES = {"ONL", "OLC", "OLD", "OD", "OLB"}
 MAX_BUNDLES = 400
 REVIEWS_PER_COURSE = 6  # RMP snippets per professor on a course page, that course's first (D18.4)
 # meta.json format_version (docs/API.md): raise it when an exported field is renamed or removed, or changes meaning or
 # units, and say so in the CHANGELOG. New fields don't change it.
-DATA_FORMAT = 1
+DATA_FORMAT = 2
 
 
 def r3(x: float | None) -> float | None:
@@ -63,13 +62,6 @@ def credit_range(text: str) -> list[float]:
 def pct(row: sqlite3.Row) -> dict[str, float | None]:
     return {"A": r3(row["pct_A"]), "B": r3(row["pct_B"]), "C": r3(row["pct_C"]), "DF": r3(row["pct_DF"]),
             "W": r3(row["pct_W"])}
-
-
-def status_open(status: str) -> bool | None:
-    s = (status or "").lower()
-    if not s:
-        return None
-    return "open" in s
 
 
 def _clash(a: dict, b: dict) -> bool:
@@ -107,26 +99,25 @@ def bundles(sections: list[dict], include_special: bool = True) -> list[list[dic
     return out
 
 
-OPT_CLOSED, OPT_WITH_SPECIAL, OPT_BY_DEFAULT = 1, 2, 4
+OPT_WITH_SPECIAL, OPT_BY_DEFAULT = 2, 4
 
 
 def bundle_opts(sections: list[dict]) -> list[list[int]]:
     """The distinct ways to take a course, for the gen-ed finder's check against the schedule builder's must-haves
     (fitsTimes in web/lib/geneds.ts): [earliest start, latest end, day mask, flags] over the bundle's timed meetings,
-    [-1, -1, 0, flags] when none is timed. Flags: 1 = a section was Closed at the last check, 2 = the builder makes
-    this bundle when special sections are allowed, 4 = it makes it by default (special sections left out)."""
-    seen: dict[tuple[int, int, int, int], int] = {}
+    [-1, -1, 0, flags] when none is timed. Flags: 2 = the builder makes this bundle when special sections are
+    allowed, 4 = it makes it by default (special sections left out). 1 marked a Closed section and is no longer set."""
+    seen: dict[tuple[int, int, int], int] = {}
     for flag, include in ((OPT_WITH_SPECIAL, True), (OPT_BY_DEFAULT, False)):
         for b in bundles(sections, include_special=include):
             timed = [m for s in b for m in s["meetings"] if m["s"] is not None]
             days = 0
             for m in timed:
                 days |= m["d"]
-            closed = int(any("closed" in (s.get("status") or "").lower() for s in b))
             key = (min((m["s"] for m in timed), default=-1),
-                   max((m["e"] for m in timed if m["e"] is not None), default=-1), days, closed)
+                   max((m["e"] for m in timed if m["e"] is not None), default=-1), days)
             seen[key] = seen.get(key, 0) | flag
-    return [[st, en, d, closed | fl] for (st, en, d, closed), fl in sorted(seen.items())]
+    return [[st, en, d, fl] for (st, en, d), fl in sorted(seen.items())]
 
 
 def load_profile(js: str | None) -> dict | None:
@@ -259,9 +250,7 @@ def run(conn: sqlite3.Connection, out_dir: Path = WEB_DATA, rename: Renamer | No
         sections[(r["subject"], r["number"])][r["term"]].append({
             "crn": r["crn"], "code": r["section_code"], "type": r["type"], "type_name": r["type_name"],
             "component": r["component"], "group": r["link_group"], "part": r["part_of_term"] or "1",
-            # No seat status (illini-scheduler#408, #9): empty even when the mirror's CSV still has an old one, so
-            # every term's status_known is false. The fields stay until a format change removes them.
-            "status": "", "status_code": r["status_code"], "status_at": "", "status_since": "",
+            "status_code": r["status_code"],
             "credits": r["section_credit_hours"] or "", "title": r["section_title"] or "",
             "text": " ".join(filter(None, (r["section_text"], r["section_notes"]))),
             "meetings": meet.get((r["term"], r["crn"]), []),
@@ -310,12 +299,9 @@ def run(conn: sqlite3.Connection, out_dir: Path = WEB_DATA, rename: Renamer | No
                 continue  # an open summer or winter only where the course has sections
             if not secs and t not in recs:
                 continue
-            known = any(s["status"] for s in secs)
             prim = [s for s in secs if s["component"] == "primary"]
-            n_open = sum(1 for s in prim if status_open(s["status"])) if known else None
             term_blocks[t] = {"label": terms[t]["label"], "checked_at": terms[t]["checked_at"],
-                              "source": terms[t]["source"], "status_known": known,
-                              "n_primary": len(prim), "n_open": n_open, "sections": secs}
+                              "source": terms[t]["source"], "n_primary": len(prim), "sections": secs}
             if (t, subj, num) in materials:
                 term_blocks[t]["materials"] = materials[(t, subj, num)]
             for s in secs:
@@ -371,12 +357,9 @@ def run(conn: sqlite3.Connection, out_dir: Path = WEB_DATA, rename: Renamer | No
             "terms": term_blocks, "instructors": inst_out, "changes": ch, "biggest_change": biggest,
             "exam_course": exam.get(key, {}).get("*"),
             "notes": notes.get(key, []),
-            "seat_events": [],
             "formerly": formerly(key),
         }
-        d = out_dir / "course" / subj
-        d.mkdir(exist_ok=True)
-        (d / f"{num}.json").write_text(json.dumps(doc, separators=(",", ":")))
+        write_json(out_dir / "course" / subj / f"{num}.json", doc)
         n_files += 1
         nxt = term_blocks.get(NEXT_TERM)
         summaries[f"{subj} {num}"] = course_summary(g, nxt, rec, gpa_inst.get(key, {}), display,
@@ -391,7 +374,7 @@ def run(conn: sqlite3.Connection, out_dir: Path = WEB_DATA, rename: Renamer | No
             **({"o": pattern_code(pat["label"])} if pat else {}),  # when it usually runs (four-year plan, #116)
         })
         if codes and ((nxt and nxt["sections"]) or gen):
-            nxt = nxt or {"sections": [], "n_primary": 0, "n_open": None, "status_known": False}
+            nxt = nxt or {"sections": [], "n_primary": 0}
             secs = [s for s in nxt["sections"] if s["status_code"] != "P"]
             best = None
             for k in teach_next_course(nxt):
@@ -405,7 +388,8 @@ def run(conn: sqlite3.Connection, out_dir: Path = WEB_DATA, rename: Renamer | No
                 "cr": credit_range(rec.get("credit_hours", "")),
                 "gpa": r3(g["recent_avg_gpa"]) if g else None, "gpaN": g["recent_students"] if g else 0,
                 "pctA": r3(g["pct_A"]) if g else None, "pctW": r3(g["pct_W"]) if g else None,
-                "nSec": nxt["n_primary"], "nOpen": nxt["n_open"], "statusKnown": nxt["status_known"],
+                # seat status isn't tracked (illini-scheduler#408), so nothing is known to be open
+                "nSec": nxt["n_primary"], "nOpen": None, "statusKnown": False,
                 "best": best, "rmp": rmp_best, "opts": bundle_opts(secs),
                 # an online section next term: the gen-ed finder's Online filter (docs/API.md `onl`)
                 **({"onl": 1} if any(o["term"] == NEXT_TERM and (o["online_share"] or 0) > 0
@@ -415,27 +399,21 @@ def run(conn: sqlite3.Connection, out_dir: Path = WEB_DATA, rename: Renamer | No
 
     inst_index = sorted(
         ({"name": display(k), "k": k, "c": sorted(v)} for k, v in teach_next.items()), key=lambda x: str(x["name"]))
-    (out_dir / "search.json").write_text(json.dumps({"courses": search_courses, "instructors": inst_index},
-                                                    separators=(",", ":")))
-    (out_dir / "geneds.json").write_text(json.dumps(gened_rows, separators=(",", ":")))
+    write_json(out_dir / "search.json", {"courses": search_courses, "instructors": inst_index})
+    write_json(out_dir / "geneds.json", gened_rows)
     # old course URLs -> the renumbered course's page, for the 404 page (an old number with its own page keeps it)
     redirects = {x.old_code: x.new_code for x in rn.links if x.old not in keys and x.new in keys}
-    (out_dir / "renumbered.json").write_text(json.dumps(redirects, separators=(",", ":")))
-    (out_dir / "crns.json").write_text(json.dumps(crn_index(sections, keys, live_terms), separators=(",", ":")))
+    write_json(out_dir / "renumbered.json", redirects)
+    write_json(out_dir / "crns.json", crn_index(sections, keys, live_terms))
     # where each meeting's building (`b`) is, from OpenStreetMap (#93); empty when OSM couldn't be reached
     places = building_rows(conn)
-    (out_dir / "buildings.json").write_text(json.dumps(
-        {"credit": BUILDINGS_CREDIT, "osm_base": meta_rows.get("buildings_osm_base") or None, "buildings": places},
-        separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
+    write_json(out_dir / "buildings.json",
+               {"credit": BUILDINGS_CREDIT, "osm_base": meta_rows.get("buildings_osm_base") or None,
+                "buildings": places})
     # MTD's timetable near campus and places to live (#96); loaded by the builder's Getting there tab
-    (out_dir / "transit.json").write_text(json.dumps(transit_doc(conn), separators=(",", ":"), ensure_ascii=False),
-                                             encoding="utf-8")
+    write_json(out_dir / "transit.json", transit_doc(conn))
     titles = {(c["s"], c["n"]): c["t"] for c in search_courses}
-    sec_info = {(t, sec["crn"]): (sec["type_name"] or sec["type"] or "",
-                                  [display(k, raw) for k, raw in zip(sec["instructors"], sec["instructors_raw"],
-                                                                     strict=True)])
-                for by_term in sections.values() for t, secs in by_term.items() for sec in secs}
-    write_seat_feeds(out_dir, [], titles, sec_info)
+    write_feeds(out_dir, titles)
     meta = {
         "format_version": DATA_FORMAT,
         "built_at": meta_rows.get("built_at"), "current_term": CURRENT_TERM, "next_term": NEXT_TERM,
@@ -455,7 +433,7 @@ def run(conn: sqlite3.Connection, out_dir: Path = WEB_DATA, rename: Renamer | No
         "score_priors": score_priors(gpa_course.values(), rmp.values()),
         "iclicker_notes": [{"text": n, "url": ICLICKER_GUIDE} for n in ICLICKER_NOTES],
     }
-    (out_dir / "meta.json").write_text(json.dumps(meta, indent=1))
+    write_json(out_dir / "meta.json", meta, pretty=True)
     from .degrees import export as export_degrees
 
     deg = export_degrees(conn, out_dir, summaries)
@@ -482,8 +460,6 @@ def course_summary(g: dict | None, nxt: dict | None, rec: dict, gi: dict[str, di
     taught and teaching awards, as the course page's `instructors` has them."""
     profs = []
     for k in teach_next_course(nxt) if nxt else []:
-        mine = [s for s in nxt["sections"] if s["component"] == "primary" and k in s["instructors"]]  # type: ignore[index]
-        known = any(s["status"] for s in mine)
         ig = gi.get(k)
         rb = rmp_block(k)
         profs.append({
@@ -494,7 +470,7 @@ def course_summary(g: dict | None, nxt: dict | None, rec: dict, gi: dict[str, di
             "t": (ig["n_terms"] or 0) if ig else 0, "aw": (awards or {}).get(k, []),
             "rmp": [rb["rating"], rb["difficulty"], rb["would_take_again"], rb["num_ratings"]]
             if rb and rb["num_ratings"] else None,
-            "open": [sum(1 for s in mine if status_open(s["status"])), len(mine)] if known else None,
+            "open": None,  # seat status isn't tracked (illini-scheduler#408)
         })
     recent = g is not None and g["recent_avg_gpa"] is not None
     return {
@@ -502,8 +478,8 @@ def course_summary(g: dict | None, nxt: dict | None, rec: dict, gi: dict[str, di
         "gn": (g["recent_students"] if recent else g["students"]) if g else 0,  # type: ignore[index]
         "pa": r3(g["pct_A"]) if g else None, "pw": r3(g["pct_W"]) if g else None,  # type: ignore[index]
         "nx": int(bool(nxt and nxt["sections"])),
-        "nSec": nxt["n_primary"] if nxt else 0, "nOpen": nxt["n_open"] if nxt else None,
-        "known": bool(nxt and nxt["status_known"]), "pre": rec.get("prereq_text", ""), "profs": profs[:6],
+        "nSec": nxt["n_primary"] if nxt else 0, "nOpen": None,
+        "known": False, "pre": rec.get("prereq_text", ""), "profs": profs[:6],
     }
 
 
@@ -552,54 +528,17 @@ def score_priors(gpa_rows: Any, rmp_rows: Any) -> dict:
 SPECIAL_NOTE = re.compile(r"reserved for|learning community|is for students (?:at|in|of)|only for students", re.I)
 
 
-def is_open(status: str) -> bool:
-    return "open" in (status or "").lower()
-
-
-def section_fields(info: tuple[str, list[str]] | None) -> dict:
-    """A seat event's section type (`y`) and instructor names (`i`), left out when unknown."""
-    if not info:
-        return {}
-    kind, people = info
-    return {**({"y": kind} if kind else {}), **({"i": people} if people else {})}
-
-
-def write_seat_feeds(out_dir: Path, events: list[dict], titles: dict[tuple[str, str], str],
-                     sec_info: dict[tuple[str, str], tuple[str, list[str]]] | None = None) -> None:
-    """data/seat-events.json and an RSS feed per course (data/feeds/{SUBJ}/{NUM}.xml), kept in the format with no
-    events: seat status isn't tracked (illini-scheduler#408, #9), so `events` is empty, the file is [] and the
-    feeds have no items."""
-    from datetime import UTC, datetime, timedelta
+def write_feeds(out_dir: Path, titles: dict[tuple[str, str], str]) -> None:
+    """An RSS feed per course (data/feeds/{SUBJ}/{NUM}.xml) with no items, so feed readers that subscribed to seat
+    changes don't get a 404: seat status isn't tracked (illini-scheduler#408, #9)."""
+    from datetime import UTC, datetime
     from email.utils import format_datetime
     from xml.sax.saxutils import escape
 
-    cutoff = (datetime.now(UTC) - timedelta(days=RECENT_EVENT_DAYS)).isoformat(timespec="seconds")
-    info = sec_info or {}
-    recent = [e | {"t": titles.get((e["s"], e["n"]), "")} | section_fields(info.get((e["term"], e["crn"])))
-              for e in events if e["at"] >= cutoff]
-    (out_dir / "seat-events.json").write_text(json.dumps(recent[:3000], separators=(",", ":")))
-    by_course: dict[tuple[str, str], list[dict]] = defaultdict(list)
-    for e in events:
-        by_course[(e["s"], e["n"])].append(e)
-    feeds = out_dir / "feeds"
     now = format_datetime(datetime.now(UTC))
     for (subj, num), title in titles.items():
-        evs = by_course.get((subj, num), [])[:50]
         page = f"{SITE_URL}/course/{subj}/{num}/"
-        items = []
-        for e in evs:
-            if is_open(e["new"]) and not is_open(e["old"]):
-                verb = "opened"
-            elif "closed" in e["new"].lower():
-                verb = "closed"
-            else:
-                verb = "changed"
-            label = f"{subj} {num} {e['code']} (CRN {e['crn']}) {verb}: {e['old']} → {e['new']}"
-            guid = e["term"] + e["crn"] + e["at"]
-            when = format_datetime(datetime.fromisoformat(e["at"]))
-            items.append(f"<item><title>{escape(label)}</title><link>{escape(page)}</link>"
-                         f'<guid isPermaLink="false">{escape(guid)}</guid><pubDate>{when}</pubDate></item>')
-        d = feeds / subj
+        d = out_dir / "feeds" / subj
         d.mkdir(parents=True, exist_ok=True)
         (d / f"{num}.xml").write_text(
             '<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel>'
@@ -607,7 +546,7 @@ def write_seat_feeds(out_dir: Path, events: list[dict], titles: dict[tuple[str, 
             f"<link>{escape(page)}</link><description>"
             f"{escape(f'{subj} {num}: {title}. Seat status is no longer tracked, so this feed has no items.')}"
             "</description>"
-            f"<lastBuildDate>{now}</lastBuildDate>{''.join(items)}</channel></rss>", encoding="utf-8")
+            f"<lastBuildDate>{now}</lastBuildDate></channel></rss>", encoding="utf-8")
 
 
 def flag_special(secs: list[dict]) -> None:

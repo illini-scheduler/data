@@ -14,15 +14,18 @@ import json
 import re
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 import httpx
 
-from .config import USER_AGENT
+from .config import USER_AGENT, write_json
 from .names import NameParts, first_compatible, last_compatible, parse_name, strip_accents
+from .retry import with_retries
 
 GRAPHQL = "https://www.ratemyprofessors.com/graphql"
 # The site's own public client header (base64 "test:test"); not a secret.
@@ -251,7 +254,8 @@ def choose_match(name: NameParts, subjects: str | set[str] | frozenset[str], tea
 
 class RmpClient:
     def __init__(self, cache_dir: Path, enabled: bool = True, delay: float = 0.5, transport: Any = None,
-                 now: datetime | None = None):
+                 now: datetime | None = None, sleep: Callable[[float], None] = time.sleep):
+        self.sleep = sleep
         self.cache_dir = cache_dir
         self.now = now  # the run's clock, for tests; None is the real time
         self.enabled = enabled
@@ -282,7 +286,7 @@ class RmpClient:
         if cache.exists():
             when = datetime.fromtimestamp(cache.stat().st_mtime, UTC)
             now = self.now or datetime.now(UTC)
-            cached = dict(json.loads(cache.read_text()))
+            cached = dict(json.loads(cache.read_text(encoding="utf-8")))
             if not cached.get("errors") and now - when < timedelta(days=STALE_DAYS):
                 if when >= semester_start(now):
                     self.last_fetched = when.isoformat(timespec="seconds")
@@ -300,7 +304,8 @@ class RmpClient:
                     time.sleep(wait)
                 self._last = time.monotonic()
             try:
-                r = self._client.post(GRAPHQL, json={"query": query, "variables": variables})
+                r = with_retries(partial(self._client.post, GRAPHQL, json={"query": query, "variables": variables}),
+                                 sleep=self.sleep)
                 r.raise_for_status()
                 data = r.json()
             except (httpx.HTTPError, ValueError) as e:
@@ -315,8 +320,7 @@ class RmpClient:
             raise RmpUnavailable(self.error)
         self.last_fetched = datetime.now(UTC).isoformat(timespec="seconds")
         if not data.get("errors"):  # a partial failure is retried next run, not cached for a week
-            cache.parent.mkdir(parents=True, exist_ok=True)
-            cache.write_text(json.dumps(data))
+            write_json(cache, data)
             self._memo[cache] = (dict(data), self.last_fetched)
         return dict(data)
 

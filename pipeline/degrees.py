@@ -10,7 +10,6 @@ because a catalog can list a course before or after the terms this build loads.
 from __future__ import annotations
 
 import datetime as dt
-import json
 import re
 import sqlite3
 import sys
@@ -21,7 +20,7 @@ from typing import Any
 
 import yaml
 
-from .config import DATA
+from .config import DATA, write_json
 
 DEGREES_DIR = DATA / "degrees"
 
@@ -450,7 +449,7 @@ def export(conn: sqlite3.Connection, out_dir: Path, summaries: dict[str, dict], 
         return {**base, **summaries[code]} if code in summaries else base
 
     gened = {code: info(code) for code in sorted(catalog) if catalog[code].geneds}
-    (dest / "gened-courses.json").write_text(json.dumps(gened, separators=(",", ":")))
+    write_json(dest / "gened-courses.json", gened)
     index, notes = [], []
     for d in degrees:
         eligible = resolve(d, catalog)
@@ -459,12 +458,11 @@ def export(conn: sqlite3.Connection, out_dir: Path, summaries: dict[str, dict], 
         listed = d.codes() | {c for g in d.groups if not all(GENED_RE.match(x) for x in g.selectors)
                               for c in eligible.get(g.id, [])}
         courses = {code: info(code) for code in sorted(listed) if code in catalog and code not in gened}
-        (dest / f"{d.id}.json").write_text(json.dumps(to_json(d, eligible, courses), separators=(",", ":")))
+        write_json(dest / f"{d.id}.json", to_json(d, eligible, courses))
         index.append({"id": d.id, "type": d.type, "program": d.program, "college": d.college,
                       "catalog_year": d.catalog_year, "not_open_to": d.not_open_to,
                       "groups": len(d.groups), "generated": d.generated})
-    (dest / "index.json").write_text(json.dumps(sorted(index, key=lambda x: (x["college"], x["program"])),
-                                                separators=(",", ":")))
+    write_json(dest / "index.json", sorted(index, key=lambda x: (x["college"], x["program"])))
     if notes:
         print(f"warn: course codes not in the loaded Course Explorer terms in {len(notes)} programs "
               f"(python -m pipeline.degrees lists them)", file=sys.stderr)

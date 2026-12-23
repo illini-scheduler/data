@@ -16,7 +16,7 @@ from pathlib import Path
 import httpx
 
 from . import terms as _terms
-from .config import RAW, USER_AGENT, WADE_RAW
+from .config import RAW, USER_AGENT, WADE_RAW, write_json
 
 WADE_DIR = RAW / "wade"
 DATES_FILE = WADE_DIR / "snapshot_dates.json"
@@ -123,14 +123,13 @@ def record_snapshot_dates(rels: list[str]) -> dict[str, str]:
             p = WADE_DIR / rel
             if rel not in dates and p.exists():
                 dates[rel] = datetime.fromtimestamp(p.stat().st_mtime, UTC).isoformat(timespec="seconds")
-    DATES_FILE.parent.mkdir(parents=True, exist_ok=True)
-    DATES_FILE.write_text(json.dumps(dates, indent=1, sort_keys=True))
+    write_json(DATES_FILE, dates, pretty=True, sort_keys=True)
     return dates
 
 
 def snapshot_dates() -> dict[str, str]:
     if DATES_FILE.exists():
-        return dict(json.loads(DATES_FILE.read_text()))
+        return dict(json.loads(DATES_FILE.read_text(encoding="utf-8")))
     return {}
 
 

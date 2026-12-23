@@ -119,12 +119,12 @@ def _overpass(*answers):
 
 
 def test_fetch_tries_the_next_server_and_caches(tmp_path):
-    doc = json.loads(OSM.read_text())
+    doc = json.loads(OSM.read_text(encoding="utf-8"))
     transport, calls = _overpass((502, {}), (200, doc))
     cache = tmp_path / "osm" / "campus.json"
     assert buildings.fetch(cache, transport=transport) == cache
     assert len(calls) == 2 and calls[1].startswith(buildings.OVERPASS[1])
-    saved = json.loads(cache.read_text())
+    saved = json.loads(cache.read_text(encoding="utf-8"))
     assert saved["elements"] == doc["elements"] and saved["fetched_at"]
     transport, calls = _overpass()
     buildings.fetch(cache, transport=transport)  # fresh: no request
@@ -134,8 +134,8 @@ def test_fetch_tries_the_next_server_and_caches(tmp_path):
 def test_a_cache_without_its_fetch_time_is_stale_whatever_its_file_date(tmp_path):
     # a CI cache restore gives the file today's date; only the fetched_at inside counts
     cache = tmp_path / "campus.json"
-    cache.write_text(OSM.read_text())  # the fixture has no fetched_at
-    doc = json.loads(OSM.read_text())
+    cache.write_text(OSM.read_text(encoding="utf-8"), encoding="utf-8")  # the fixture has no fetched_at
+    doc = json.loads(OSM.read_text(encoding="utf-8"))
     transport, calls = _overpass((200, doc))
     buildings.fetch(cache, transport=transport)
     assert len(calls) == 1
@@ -143,7 +143,7 @@ def test_a_cache_without_its_fetch_time_is_stale_whatever_its_file_date(tmp_path
 
 def test_fetch_falls_back_to_a_stale_cache_then_gives_up(tmp_path):
     cache = tmp_path / "campus.json"
-    cache.write_text(OSM.read_text())
+    cache.write_text(OSM.read_text(encoding="utf-8"), encoding="utf-8")
     transport, _ = _overpass((502, {}), (200, {"elements": []}))
     assert buildings.fetch(cache, max_age_days=0, transport=transport) == cache
     transport, _ = _overpass((502, {}), (502, {}))
