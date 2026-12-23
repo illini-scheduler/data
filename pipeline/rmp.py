@@ -21,7 +21,7 @@ from typing import Any
 
 import httpx
 
-from .config import USER_AGENT
+from .config import USER_AGENT, write_json
 from .names import NameParts, first_compatible, last_compatible, parse_name, strip_accents
 
 GRAPHQL = "https://www.ratemyprofessors.com/graphql"
@@ -282,7 +282,7 @@ class RmpClient:
         if cache.exists():
             when = datetime.fromtimestamp(cache.stat().st_mtime, UTC)
             now = self.now or datetime.now(UTC)
-            cached = dict(json.loads(cache.read_text()))
+            cached = dict(json.loads(cache.read_text(encoding="utf-8")))
             if not cached.get("errors") and now - when < timedelta(days=STALE_DAYS):
                 if when >= semester_start(now):
                     self.last_fetched = when.isoformat(timespec="seconds")
@@ -315,8 +315,7 @@ class RmpClient:
             raise RmpUnavailable(self.error)
         self.last_fetched = datetime.now(UTC).isoformat(timespec="seconds")
         if not data.get("errors"):  # a partial failure is retried next run, not cached for a week
-            cache.parent.mkdir(parents=True, exist_ok=True)
-            cache.write_text(json.dumps(data))
+            write_json(cache, data)
             self._memo[cache] = (dict(data), self.last_fetched)
         return dict(data)
 

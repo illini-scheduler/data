@@ -104,18 +104,18 @@ def _build(tmp_path, name, rename):
 def test_pipeline_merges_history_labels_old_terms_and_redirects(tmp_path):
     rn = renumbered.Renamer([renumbered.Link(("STAT", "097"), ("STAT", "107"), "2026-fa", "Formerly STAT 097.")])
     out = _build(tmp_path, "merged", rn)
-    doc = json.loads((out / "course" / "STAT" / "107.json").read_text())
+    doc = json.loads((out / "course" / "STAT" / "107.json").read_text(encoding="utf-8"))
     assert doc["formerly"][0]["code"] == "STAT 097" and doc["formerly"][0]["until"] == "2026-sp"
     hist = {h["term"]: h.get("as") for h in doc["history"]}
     assert hist["2025-fa"] == hist["2026-sp"] == "STAT 097" and hist["2026-fa"] is None
     assert all(t.get("as") == "STAT 097" for t in doc["gpa"]["by_term"])  # GPA data ends before Fall 2026
     assert any(c["field"] == "number" and c["term"] == "2026-fa" for c in doc["changes"])
     assert not (out / "course" / "STAT" / "097.json").exists()
-    assert json.loads((out / "renumbered.json").read_text()) == {"STAT 097": "STAT 107"}
-    search = json.loads((out / "search.json").read_text())
+    assert json.loads((out / "renumbered.json").read_text(encoding="utf-8")) == {"STAT 097": "STAT 107"}
+    search = json.loads((out / "search.json").read_text(encoding="utf-8"))
     assert next(c for c in search["courses"] if (c["s"], c["n"]) == ("STAT", "107"))["f"] == ["STAT 097"]
 
     # Same GPA as if it had never been renumbered: no term lost or counted twice.
-    plain = json.loads((_build(tmp_path, "plain", None) / "course" / "STAT" / "097.json").read_text())
+    plain = json.loads((_build(tmp_path, "plain", None) / "course" / "STAT" / "097.json").read_text(encoding="utf-8"))
     strip = [{k: v for k, v in t.items() if k != "as"} for t in doc["gpa"]["by_term"]]
     assert strip == plain["gpa"]["by_term"] and doc["gpa"]["students"] == plain["gpa"]["students"]

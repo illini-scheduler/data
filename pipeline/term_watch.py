@@ -30,7 +30,7 @@ from typing import Any
 
 import httpx
 
-from .config import CIS_BASE, USER_AGENT
+from .config import CIS_BASE, USER_AGENT, write_json
 from .course_explorer import CENTRAL, SEASON_CODE, parse_index_xml, term_label, term_parts, term_sort_key
 
 CHANGED = 10
@@ -197,7 +197,7 @@ def main(argv: list[str] | None = None) -> int:
         seen = {}
     problems = session_problems(meta, published, today)
     seen, late = overdue(problems, seen, today)
-    state.write_text(json.dumps(seen, indent=1), encoding="utf-8")
+    write_json(state, seen, pretty=True)
     print(f"Published summers and winters: {', '.join(published) or 'none'}; open terms "
           f"{', '.join(meta.get('open_terms') or []) or 'none'}. Problems (first seen): "
           f"{', '.join(f'{k} {v}' for k, v in seen.items()) or 'none'}.")

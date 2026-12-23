@@ -19,7 +19,7 @@ def test_export_has_no_seat_status(tmp_path):
     instructors.run(conn, df, False, tmp_path / "x.csv", tmp_path / "u.csv", tmp_path / "rmp")
     offerings.run(conn, "2027-sp")
     export.run(conn, tmp_path / "out")
-    cs = json.loads((tmp_path / "out" / "course" / "CS" / "124.json").read_text())
+    cs = json.loads((tmp_path / "out" / "course" / "CS" / "124.json").read_text(encoding="utf-8"))
     block = cs["terms"]["2027-sp"]
     assert "status_known" not in block and "n_open" not in block
     assert not any({"status", "status_at", "status_since"} & s.keys() for s in block["sections"])

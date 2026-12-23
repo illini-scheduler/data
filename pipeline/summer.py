@@ -19,12 +19,12 @@ not only independent study, internships, research or study abroad.
 
 from __future__ import annotations
 
-import json
 import sqlite3
 import sys
 from collections import defaultdict
 from pathlib import Path
 
+from .config import write_json
 from .course_explorer import term_label, term_sort_key
 
 # Section types that aren't a class someone signs up to attend (pipeline/course_explorer.py TYPE_BY_NAME codes)
@@ -132,7 +132,7 @@ def export(conn: sqlite3.Connection, out_dir: Path, live_terms: tuple[str, ...] 
     if data is None:
         path.unlink(missing_ok=True)  # an old file would show last year's classes as this year's
         return f"no {name} term loaded"
-    path.write_text(json.dumps(data, separators=(",", ":")), encoding="utf-8")
+    write_json(path, data)
     return f"{len(data['courses'])} {data['label']} classes"
 
 

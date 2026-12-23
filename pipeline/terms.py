@@ -33,7 +33,7 @@ from typing import Any
 
 import httpx
 
-from .config import USER_AGENT, WADE_RAW
+from .config import USER_AGENT, WADE_RAW, write_json
 from .course_explorer import term_sort_key
 
 SERVED_META = (
@@ -199,9 +199,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"current {got.current}, next {got.next}, winter {got.winter}, summer {got.summer}; "
           f"history {', '.join(got.history)}")
     if args.write:
-        Path(args.write).parent.mkdir(parents=True, exist_ok=True)
-        Path(args.write).write_text(json.dumps({**asdict(got), "history": list(got.history)}, indent=1) + "\n",
-                                    encoding="utf-8")
+        write_json(Path(args.write), {**asdict(got), "history": list(got.history)}, pretty=True)
     return 0
 
 

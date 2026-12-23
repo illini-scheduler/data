@@ -49,48 +49,50 @@ def test_export_end_to_end(tmp_path):
     msg = export.run(conn, tmp_path / "out")
     assert "course files" in msg
     # every in-person meeting's building on the reference courses' pages has a location (#93)
-    places = json.loads((tmp_path / "out" / "buildings.json").read_text())
+    places = json.loads((tmp_path / "out" / "buildings.json").read_text(encoding="utf-8"))
     assert "OpenStreetMap" in places["credit"] and places["osm_base"]
     met = {m["b"] for c in ("CS/124", "STAT/107", "RHET/105") for s in json.loads(
-        (tmp_path / "out" / "course" / f"{c}.json").read_text())["terms"]["2027-sp"]["sections"] for m in s["meetings"]}
+        (tmp_path / "out" / "course" / f"{c}.json").read_text(encoding="utf-8"))["terms"]["2027-sp"]["sections"]
+        for m in s["meetings"]}
     met -= {"", "Location Pending"}
     assert met and met <= set(places["buildings"])
     assert all({"name", "short", "lat", "lon"} <= set(p) for p in places["buildings"].values())
-    cs = json.loads((tmp_path / "out" / "course" / "CS" / "124.json").read_text())
+    cs = json.loads((tmp_path / "out" / "course" / "CS" / "124.json").read_text(encoding="utf-8"))
     assert cs["gpa"]["recent"] and cs["terms"]["2027-sp"]["sections"]
     # no GPA rows in the window (FERPA withholds its small sections, D2.5): no GPA anywhere, never a borrowed one (#192)
-    rhet = json.loads((tmp_path / "out" / "course" / "RHET" / "105.json").read_text())
+    rhet = json.loads((tmp_path / "out" / "course" / "RHET" / "105.json").read_text(encoding="utf-8"))
     assert rhet["gpa"] is None and rhet["terms"]["2027-sp"]["sections"]
     assert rhet["instructors"] and all(p["gpa"] is None for p in rhet["instructors"].values())
-    rhet_search = next(c for c in json.loads((tmp_path / "out" / "search.json").read_text())["courses"]
+    rhet_search = next(c for c in json.loads((tmp_path / "out" / "search.json").read_text(encoding="utf-8"))["courses"]
                        if (c["s"], c["n"]) == ("RHET", "105"))
     assert rhet_search["gpa"] is None
-    rhet_gened = [r for r in json.loads((tmp_path / "out" / "geneds.json").read_text())
+    rhet_gened = [r for r in json.loads((tmp_path / "out" / "geneds.json").read_text(encoding="utf-8"))
                   if (r["s"], r["n"]) == ("RHET", "105")]
     assert rhet_gened and all(r["gpa"] is None and r["pctA"] is None for r in rhet_gened)
     # `onl` is 1 exactly when next term's offering has an online share, and missing otherwise
-    for r in json.loads((tmp_path / "out" / "geneds.json").read_text()):
-        hist = json.loads((tmp_path / "out" / "course" / r["s"] / f"{r['n']}.json").read_text())["history"]
+    for r in json.loads((tmp_path / "out" / "geneds.json").read_text(encoding="utf-8")):
+        page_file = tmp_path / "out" / "course" / r["s"] / f"{r['n']}.json"
+        hist = json.loads(page_file.read_text(encoding="utf-8"))["history"]
         online = any(h["term"] == "2027-sp" and (h["online_share"] or 0) > 0 for h in hist)
         assert r.get("onl") == (1 if online else None), (r["s"], r["n"])
     # each next-term lecturer's best-pick inputs in the lists match their course page (web/lib/rank.ts `DegreeProf`)
-    for r in json.loads((tmp_path / "out" / "geneds.json").read_text()):
-        page = json.loads((tmp_path / "out" / "course" / r["s"] / f"{r['n']}.json").read_text())
+    for r in json.loads((tmp_path / "out" / "geneds.json").read_text(encoding="utf-8")):
+        page = json.loads((tmp_path / "out" / "course" / r["s"] / f"{r['n']}.json").read_text(encoding="utf-8"))
         assert r["pctW"] == (page["gpa"]["pct"]["W"] if page["gpa"] else None)
         for p in r["profs"]:
             ins = page["instructors"][p["k"]]
             g = ins["gpa"]
             assert (p["a"], p["w"], p["t"]) == ((g["pct"]["A"], g["pct"]["W"], g["n_terms"]) if g else (None, None, 0))
             assert p["aw"] == ins["tre"]
-    math = json.loads((tmp_path / "out" / "course" / "MATH" / "221.json").read_text())
+    math = json.loads((tmp_path / "out" / "course" / "MATH" / "221.json").read_text(encoding="utf-8"))
     assert "2027-sp" not in math["terms"] and math["pattern"]["label"].startswith("Fall only")
-    meta = json.loads((tmp_path / "out" / "meta.json").read_text())
+    meta = json.loads((tmp_path / "out" / "meta.json").read_text(encoding="utf-8"))
     assert meta["next_term"] == "2027-sp" and meta["rmp_status"].startswith("unavailable")
-    search = json.loads((tmp_path / "out" / "search.json").read_text())
+    search = json.loads((tmp_path / "out" / "search.json").read_text(encoding="utf-8"))
     assert {"s": "CS", "n": "124"}.items() <= next(c for c in search["courses"] if c["n"] == "124").items()
     # when a course usually runs, for the four-year plan's warnings (#116): MATH 221 is fall only here
     assert next(c for c in search["courses"] if (c["s"], c["n"]) == ("MATH", "221"))["o"] == "f"
-    crns = json.loads((tmp_path / "out" / "crns.json").read_text())
+    crns = json.loads((tmp_path / "out" / "crns.json").read_text(encoding="utf-8"))
     assert list(crns)[0] == "2027-sp"  # next term first
     crn, row = next((k, v) for k, v in crns["2027-sp"].items() if v[:2] == ["CS", "124"])
     assert len(crn) == 5 and row[2] in {s["code"] for s in cs["terms"]["2027-sp"]["sections"]}
@@ -121,15 +123,15 @@ def test_open_summer_and_winter_sections_are_exported(tmp_path, monkeypatch):
     monkeypatch.setattr(export, "WINTER_TERM", "2027-wi")
     export.run(conn, tmp_path / "out", today="2026-12-12")
     out = tmp_path / "out"
-    meta = json.loads((out / "meta.json").read_text())
+    meta = json.loads((out / "meta.json").read_text(encoding="utf-8"))
     assert meta["open_terms"] == ["2027-wi", "2027-sp", "2027-su"]
-    winter = json.loads((out / "course" / "XYZW" / "101.json").read_text())
+    winter = json.loads((out / "course" / "XYZW" / "101.json").read_text(encoding="utf-8"))
     assert list(winter["terms"]) == ["2027-wi"] and winter["terms"]["2027-wi"]["sections"][0]["part"] == "1"
-    rhet = json.loads((out / "course" / "RHET" / "105.json").read_text())
+    rhet = json.loads((out / "course" / "RHET" / "105.json").read_text(encoding="utf-8"))
     assert rhet["terms"]["2027-su"]["label"] == "Summer 2027"
     assert [s["part"] for s in rhet["terms"]["2027-su"]["sections"]] == ["S2"]
     assert "2026-fa" in rhet["terms"]  # the current term stays, though it has ended
-    found = {(c["s"], c["n"]): c for c in json.loads((out / "search.json").read_text())["courses"]}
+    found = {(c["s"], c["n"]): c for c in json.loads((out / "search.json").read_text(encoding="utf-8"))["courses"]}
     assert (found[("XYZW", "101")]["nx"], found[("XYZW", "101")]["cu"]) == (0, 0)
     assert found[("RHET", "105")]["nx"] == 1
 
@@ -208,7 +210,7 @@ def test_rmp_on_course_pages(tmp_path):
                      (rid, first, last, dept, 4.5, 3.0, 90.0, 104, "[]", json.dumps(revs), "2026-11-16T00:00:00+00:00"))
         conn.execute("UPDATE instructors SET rmp_id=? WHERE instructor_key=?", (rid, key))
     export.run(conn, tmp_path / "out")
-    math = json.loads((tmp_path / "out" / "course" / "MATH" / "221.json").read_text())
+    math = json.loads((tmp_path / "out" / "course" / "MATH" / "221.json").read_text(encoding="utf-8"))
     kim = math["instructors"]["whittlesey|kim"]
     assert not kim["teaching"]  # grade history only: before, past instructors got no RMP at all
     assert [r["text"] for r in kim["rmp"]["reviews"]] == ["221 #0", "221 #1", "221 #2", "220 #0", "220 #1", "220 #2"]

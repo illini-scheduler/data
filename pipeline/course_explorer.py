@@ -39,7 +39,7 @@ from zoneinfo import ZoneInfo
 from lxml import etree
 
 from . import db
-from .config import CIS_BASE, RAW, USER_AGENT
+from .config import CIS_BASE, RAW, USER_AGENT, write_json
 from .timeparse import days_to_str, parse_days, parse_time
 
 SEASONS = {"sp": "spring", "su": "summer", "fa": "fall", "wi": "winter"}
@@ -891,8 +891,7 @@ def load_finals(conn: sqlite3.Connection, term: str, subjects: set[str] | None, 
     if read and due and (crawler is not None or left):
         crawler = crawler or ApiCrawler(refresh=True, deadline=time.monotonic() + left)
         n_read = asyncio.run(crawler.crawl_finals(term, due, known, now.isoformat(timespec="seconds")))
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(known, sort_keys=True, separators=(",", ":")), encoding="utf-8")
+        write_json(path, known, sort_keys=True)
     wanted = {f"{s} {n}" for s, n in ids}
     rows = [(term, x["crn"], x["date"], x["start"], x["end"], x["room"], x["type"])
             for key, v in known.items() if key in wanted for x in v["rows"]]

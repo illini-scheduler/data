@@ -23,7 +23,7 @@ from typing import Any
 
 from .buildings import CREDIT as BUILDINGS_CREDIT
 from .buildings import export_rows as building_rows
-from .config import WEB_DATA
+from .config import WEB_DATA, write_json
 from .course_explorer import CENTRAL
 from .fetch import CURRENT_TERM, NEXT_TERM, SUMMER_TERM, WINTER_TERM
 from .materials_text import ICLICKER_GUIDE, ICLICKER_NOTES
@@ -359,9 +359,7 @@ def run(conn: sqlite3.Connection, out_dir: Path = WEB_DATA, rename: Renamer | No
             "notes": notes.get(key, []),
             "formerly": formerly(key),
         }
-        d = out_dir / "course" / subj
-        d.mkdir(exist_ok=True)
-        (d / f"{num}.json").write_text(json.dumps(doc, separators=(",", ":")))
+        write_json(out_dir / "course" / subj / f"{num}.json", doc)
         n_files += 1
         nxt = term_blocks.get(NEXT_TERM)
         summaries[f"{subj} {num}"] = course_summary(g, nxt, rec, gpa_inst.get(key, {}), display,
@@ -401,21 +399,19 @@ def run(conn: sqlite3.Connection, out_dir: Path = WEB_DATA, rename: Renamer | No
 
     inst_index = sorted(
         ({"name": display(k), "k": k, "c": sorted(v)} for k, v in teach_next.items()), key=lambda x: str(x["name"]))
-    (out_dir / "search.json").write_text(json.dumps({"courses": search_courses, "instructors": inst_index},
-                                                    separators=(",", ":")))
-    (out_dir / "geneds.json").write_text(json.dumps(gened_rows, separators=(",", ":")))
+    write_json(out_dir / "search.json", {"courses": search_courses, "instructors": inst_index})
+    write_json(out_dir / "geneds.json", gened_rows)
     # old course URLs -> the renumbered course's page, for the 404 page (an old number with its own page keeps it)
     redirects = {x.old_code: x.new_code for x in rn.links if x.old not in keys and x.new in keys}
-    (out_dir / "renumbered.json").write_text(json.dumps(redirects, separators=(",", ":")))
-    (out_dir / "crns.json").write_text(json.dumps(crn_index(sections, keys, live_terms), separators=(",", ":")))
+    write_json(out_dir / "renumbered.json", redirects)
+    write_json(out_dir / "crns.json", crn_index(sections, keys, live_terms))
     # where each meeting's building (`b`) is, from OpenStreetMap (#93); empty when OSM couldn't be reached
     places = building_rows(conn)
-    (out_dir / "buildings.json").write_text(json.dumps(
-        {"credit": BUILDINGS_CREDIT, "osm_base": meta_rows.get("buildings_osm_base") or None, "buildings": places},
-        separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
+    write_json(out_dir / "buildings.json",
+               {"credit": BUILDINGS_CREDIT, "osm_base": meta_rows.get("buildings_osm_base") or None,
+                "buildings": places})
     # MTD's timetable near campus and places to live (#96); loaded by the builder's Getting there tab
-    (out_dir / "transit.json").write_text(json.dumps(transit_doc(conn), separators=(",", ":"), ensure_ascii=False),
-                                             encoding="utf-8")
+    write_json(out_dir / "transit.json", transit_doc(conn))
     titles = {(c["s"], c["n"]): c["t"] for c in search_courses}
     write_feeds(out_dir, titles)
     meta = {
@@ -437,7 +433,7 @@ def run(conn: sqlite3.Connection, out_dir: Path = WEB_DATA, rename: Renamer | No
         "score_priors": score_priors(gpa_course.values(), rmp.values()),
         "iclicker_notes": [{"text": n, "url": ICLICKER_GUIDE} for n in ICLICKER_NOTES],
     }
-    (out_dir / "meta.json").write_text(json.dumps(meta, indent=1))
+    write_json(out_dir / "meta.json", meta, pretty=True)
     from .degrees import export as export_degrees
 
     deg = export_degrees(conn, out_dir, summaries)
