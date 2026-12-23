@@ -256,7 +256,7 @@ def test_rmp_failing_mid_run_falls_back_to_older_answers(tmp_path):
     rmp.RmpClient(tmp_path, transport=transport([]), delay=0).lookup("Challen, G", "CS")
     _at(tmp_path, datetime(2026, 9, 1, tzinfo=UTC))  # last semester's answer, due for a refresh
     down = rmp.RmpClient(tmp_path, transport=httpx.MockTransport(lambda r: httpx.Response(503)), delay=0,
-                         now=datetime(2027, 1, 10, tzinfo=UTC))
+                         now=datetime(2027, 1, 10, tzinfo=UTC), sleep=lambda _: None)
     assert down.lookup("Challen, G", "CS").rmp_id == "2327680"
     assert down.error and "503" in down.error
 
