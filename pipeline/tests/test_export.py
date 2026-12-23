@@ -25,12 +25,12 @@ def test_bundles_respect_groups():
     assert bundle_opts(secs) == [[480, 750, 26, 6], [540, 650, 14, 6]]
 
 
-def test_bundle_opts_flags_closed_special_and_untimed_sections():
+def test_bundle_opts_flags_special_and_untimed_sections():
     """What the gen-ed finder's "fits your times" check needs to agree with the schedule builder."""
-    secs = [{**_sec("1", "primary", "A", 10, 600, 650), "status": "Closed"},
+    secs = [_sec("1", "primary", "A", 10, 600, 650),
             {**_sec("2", "primary", "B", 16, 480, 530), "special": "Unusual section code"},
-            {**_sec("3", "primary", "C", 0, None, None), "status": "Open"}]
-    assert bundle_opts(secs) == [[-1, -1, 0, 6], [480, 530, 16, 2], [600, 650, 10, 7]]
+            _sec("3", "primary", "C", 0, None, None)]
+    assert bundle_opts(secs) == [[-1, -1, 0, 6], [480, 530, 16, 2], [600, 650, 10, 6]]
 
 
 def test_export_end_to_end(tmp_path):
@@ -58,7 +58,6 @@ def test_export_end_to_end(tmp_path):
     assert all({"name", "short", "lat", "lon"} <= set(p) for p in places["buildings"].values())
     cs = json.loads((tmp_path / "out" / "course" / "CS" / "124.json").read_text())
     assert cs["gpa"]["recent"] and cs["terms"]["2027-sp"]["sections"]
-    assert cs["terms"]["2027-sp"]["status_known"] is False  # pre-registration snapshot
     # no GPA rows in the window (FERPA withholds its small sections, D2.5): no GPA anywhere, never a borrowed one (#192)
     rhet = json.loads((tmp_path / "out" / "course" / "RHET" / "105.json").read_text())
     assert rhet["gpa"] is None and rhet["terms"]["2027-sp"]["sections"]
@@ -139,8 +138,8 @@ def test_course_summary_has_each_lecturers_score_inputs():
     from pipeline.export import course_summary
 
     g = {"avg_gpa": 3.2, "recent_avg_gpa": 3.3, "students": 900, "recent_students": 400, "pct_A": 0.41, "pct_W": 0.03}
-    nxt = {"sections": [{"component": "primary", "instructors": ["a|b", "new|x"], "status": ""}],
-           "n_primary": 1, "n_open": None, "status_known": False}
+    nxt = {"sections": [{"component": "primary", "instructors": ["a|b", "new|x"]}],
+           "n_primary": 1}
     gi = {"a|b": {"delta": 0.12, "students": 300, "recent": 3.4, "avg": 3.35, "n_terms": 7,
                   "pct": {"A": 0.5, "B": 0.3, "C": 0.1, "DF": 0.05, "W": 0.02}}}
     out = course_summary(g, nxt, {}, gi, lambda k, raw="": k, lambda k: None, {}, {"a|b": ["2025-fa Excellent"]})

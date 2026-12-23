@@ -7,8 +7,8 @@ from pipeline.config import FIXTURES
 
 
 def test_export_has_no_seat_status(tmp_path):
-    """Seat status isn't tracked (illini-scheduler#408, #9): the fields stay in the format but are empty, even when the
-    mirror's CSV still carries an old status."""
+    """Seat status isn't tracked (illini-scheduler#408, #9), and since format 2 the export has no fields for it, even
+    when the mirror's CSV still carries an old status."""
     conn = db.connect(tmp_path / "t.db")
     for term in ("2026-fa", "2027-sp"):
         c, s = course_explorer.parse_catalog_csv(FIXTURES / "course-catalog" / f"{term}.csv")
@@ -21,10 +21,10 @@ def test_export_has_no_seat_status(tmp_path):
     export.run(conn, tmp_path / "out")
     cs = json.loads((tmp_path / "out" / "course" / "CS" / "124.json").read_text())
     block = cs["terms"]["2027-sp"]
-    assert block["status_known"] is False and block["n_open"] is None
-    assert {(s["status"], s["status_at"], s["status_since"]) for s in block["sections"]} == {("", "", "")}
-    assert cs["seat_events"] == []
-    assert json.loads((tmp_path / "out" / "seat-events.json").read_text()) == []
+    assert "status_known" not in block and "n_open" not in block
+    assert not any({"status", "status_at", "status_since"} & s.keys() for s in block["sections"])
+    assert "seat_events" not in cs
+    assert not (tmp_path / "out" / "seat-events.json").exists()
     feed = etree.fromstring((tmp_path / "out" / "feeds" / "CS" / "124.xml").read_bytes())
     assert feed.xpath("//item") == []
     assert "no longer tracked" in feed.xpath("//channel/description/text()")[0]
