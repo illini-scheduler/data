@@ -14,6 +14,9 @@ total_hours: 128
 notes:
 - 'Minimum hours required for graduation: 128 hours.'
 double_counting: []
+course_map:
+  url: https://grainger.illinois.edu/academics/undergraduate/majors-and-minors/ee-map/
+  label: dynamic and static curricular maps
 groups:
 - name: Orientation and Professional Development
   section: Orientation and Professional Development

@@ -251,3 +251,15 @@ def test_a_rules_courses_go_with_between_and_are_codes():
     for bad in ([], ["fin221"], "FIN 221"):
         with pytest.raises(DegreeError, match="'courses' goes with 'between'"):
             validate(doc(double_counting=[{**rule, "courses": bad}]))
+
+
+def test_civil_engineering_fields():
+    """Each primary and secondary field has its own name, for the checklist's two pickers (data#21)."""
+    d = next(x for x in degrees.load_all() if x.id == "civil-engineering-bs")
+    names = {g.name for g in d.groups}
+    assert sum(n.endswith(" Primary") for n in names) == 10
+    assert sum(n.endswith(" Secondary") for n in names) == 17
+    assert "The General Civil Engineering Option Track" in names
+    # every primary field has its three parts: science elective, core courses, technical courses
+    for n in (n for n in names if n.endswith(" Primary")):
+        assert len({g.section for g in d.groups if g.name == n}) == 3
