@@ -2,9 +2,9 @@
 
 One YAML file per program in `data/degrees/`, read from the official Academic Catalog page for one catalog year
 (https://catalog.illinois.edu/). Most files are written by `python -m pipeline.catalog_import` (they carry a
-`generated:` date). Seven were checked by hand line by line and have no `generated:` key: `accountancy-bs`,
-`computer-science-bs`, `economics-balas`, `finance-bs`, `finance-data-science`, `mechanical-engineering-bs` and
-`psychology-bslas`. In all there are 466 files: 317 majors and concentrations, 127 minors (`-minor`) and 22
+`generated:` date). Nine were checked by hand line by line and have no `generated:` key: `accountancy-bs`,
+`civil-engineering-bs`, `computer-science-bs`, `economics-balas`, `finance-bs`, `finance-data-science`,
+`international-business-minor`, `mechanical-engineering-bs` and `psychology-bslas`. In all there are 466 files: 317 majors and concentrations, 127 minors (`-minor`) and 22
 certificates (`type: certificate`). Never fill a file in from memory: if the catalog
 can't be read, leave `groups: []` and say so in the pull request. `make data` validates every file (`pipeline/degrees.py`), checks each course code against
 the Course Explorer data it loads, logs codes it can't find, and exports `web/public/data/degrees/<id>.json` for the
@@ -126,8 +126,13 @@ then shows a **Track** picker, counts only the picked track's groups (`withTrack
 
 The importer also names a choice the catalog doesn't call a track (`name_tracks`, data#21): two or more "... Primary
 Field" headings (Environmental Engineering), or requirements by major ("Course requirements for students who are ...",
-"Requirements for Dance Majors"). Each group gets a note that quotes the catalog's own heading. Civil Engineering's
-primary and secondary fields are not read this way yet: a student picks one of each, and the site has one picker.
+"Requirements for Dance Majors"). Each group gets a note that quotes the catalog's own heading.
+
+A program can ask for two picks (Civil Engineering, data#21): groups named "... Primary" and "... Secondary", the
+catalog's own headings. The checklist then shows a **Primary field** and a **Secondary field** picker, and the
+secondary field must be a different one. A "... Track" group beside them ("The General Civil Engineering Option
+Track") is offered with the primary fields and stands in for both. The importer doesn't write these names, since the
+import of that page had lost them; they were read from the catalog's PDF.
 
 To make a track choice work by hand, give each of its groups the same `name` ending in "Track". A list of options by
 area that isn't named that way (Industrial Engineering's "Track Option Electives") isn't a choice yet.
@@ -179,7 +184,13 @@ sample_sequence:
 
 The degree files get these on the next import. On 2026-12-04 the catalog answered non-browser requests with an AWS
 WAF challenge (HTTP 202, `x-amzn-waf-action: challenge`), and still did on 2026-12-29, so the import can't fetch
-pages. Only the 7 programs whose pages are saved in `fixtures/catalog/` have the links so far. Saving the pages from a browser into `data/raw/catalog/` and running `--offline` works.
+pages. Saving the pages from a browser into `data/raw/catalog/` and running `--offline` works.
+
+So far 14 majors have a `course_map`: 2 from the pages saved in `fixtures/catalog/`, and 12 read on 2026-12-29 from the
+2026-2027 catalog's PDF (https://catalog.illinois.edu/pdf/), which prints the same sentence and address under each
+program's Sample Sequence. Materials Science & Engineering has none: its page links two maps, "Biomaterials" and "All
+Other Areas", and the key holds one. Only the 7 programs in `fixtures/catalog/` have a `sample_sequence`: the PDF has
+no tabs to link.
 
 ## Importing every program
 

@@ -1,22 +1,22 @@
 # International Business Minor (Gies College of Business), 2026-2027 Academic Catalog.
-# Generated from https://catalog.illinois.edu/undergraduate/bus/minors/international-business/ on 2026-11-17 by pipeline/catalog_import.py: course lists,
-# alternatives and 'Select N' rules are read from the catalog's tables; prose rules are 'manual'
-# groups with the catalog's own words. Edit by hand and delete the `generated:` line to keep your
-# changes.
+# Checked by hand on 2026-12-29 against page 1067 of the catalog's own PDF of the same year (data#21), which has the elective's
+# two footnotes: the import had read its two choices as two requirements. It has no generated date, so
+# pipeline/catalog_import.py won't overwrite it. Schema: docs/DEGREE-DATA.md.
 id: international-business-minor
 type: minor
 program: International Business Minor
 college: Gies College of Business
 catalog_year: 2026-2027
 source: https://catalog.illinois.edu/undergraduate/bus/minors/international-business/
-read_on: '2026-11-17'
-generated: '2026-11-17'
+read_on: '2026-12-29'
 total_hours: 18
 notes: []
 double_counting: []
 not_open_to:
-- only_colleges: [Gies College of Business]
-  quote: The International Business Minor is for students earning Undergraduate degrees in the Gies College of Business and is not open to students earning Undergraduate degrees in colleges other than the Gies College.
+- only_colleges:
+  - Gies College of Business
+  quote: The International Business Minor is for students earning Undergraduate degrees in the Gies College of Business and
+    is not open to students earning Undergraduate degrees in colleges other than the Gies College.
   source: https://catalog.illinois.edu/undergraduate/bus/minors/international-business/
 groups:
 - name: Minor Core Requirements
@@ -33,15 +33,14 @@ groups:
   id: minor-core-requirements-1
 - name: Minor Elective Requirements
   section: Degree Requirements
-  rule: all
+  rule: manual
   courses:
   - BADM 383
   notes:
   - 'Catalog total: 3 hours.'
+  - In order to fulfill the elective requirement, students have the option of taking either a second 'Topics in International
+    Business' section or a 200-level language course. The Academic Director of the minor will also consider substitutes for
+    the elective requirement (e.g., study-abroad courses) upon petition.
+  - 'Any 200-level langugage course: Any course taught in any modern foreign language beyond Beginning and Intermediate language
+    instruction (which in most, but not all, language departments is numbered in the 200-series) will be counted.'
   id: minor-elective-requirements-2
-- name: Minor Elective Requirements
-  section: Degree Requirements
-  rule: manual
-  notes:
-  - Any 200-level langugage course
-  id: minor-elective-requirements-3
