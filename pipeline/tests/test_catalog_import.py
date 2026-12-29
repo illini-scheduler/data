@@ -1,5 +1,7 @@
 import re
 
+import httpx
+import pytest
 import yaml
 
 from pipeline import catalog_import
@@ -412,3 +414,105 @@ def test_the_report_lists_counts_changes_and_hand_checked_files(tmp_path):
     assert "Added: C (`c`)" in body and "Renamed: A to A2" in body
     assert "Dropped (no longer in the catalog): B (`b`)" in body
     assert f"- [ ] `h`: 2026-2027, {u}h/" in body
+
+
+# data#21: choices read as separate requirements
+
+def _area(text, hours=""):
+    return {"kind": "area", "text": text, "hours": hours}
+
+
+def _codes(*codes):
+    return [{"kind": "code", "codes": [c], "hours": ""} for c in codes]
+
+
+def test_choose_n_headings_are_choices_not_required_lists():
+    rows = [_area("Society (choose 1)", "3"), *_codes("ANTH 279", "ECON 402"),
+            _area("Business (choose 1 or 2)"), *_codes("ACCY 200", "BADM 395"),
+            _area("Competencies (choose 0 or 1)"), *_codes("ACE 242", "BADM 395")]
+    one, either, optional = catalog_import.program_groups(rows, "Degree Requirements", 1)
+    assert (one["rule"], one["n"], one["notes"]) == ("n_of", 1, ["Catalog total: 3 hours.", "Choose 1."])
+    assert (either["rule"], either["n"], either["notes"]) == ("n_of", 1, ["Choose 1 or 2."])
+    assert optional["rule"] == "manual"  # none may be needed, so it is never counted as required
+
+
+def test_requirements_by_major_or_field_become_tracks_that_quote_the_heading():
+    def names(*pairs):
+        groups = [{"name": n, "section": s, "rule": "all", "courses": ["CS 101"]} for n, s in pairs]
+        catalog_import.name_tracks(groups)
+        return groups
+
+    env = names(("One Water Primary Field", "Primary Fields"), ("Public Health Primary Field", "Primary Fields"))
+    assert [g["name"] for g in env] == ["One Water Primary Field Track", "Public Health Primary Field Track"]
+    assert '"One Water Primary Field"' in env[0]["notes"][0]
+    h = "Course requirements for students who are Art & Design majors:"
+    info = names((h, h), (h.replace("Art & Design", "Information Systems"), h))
+    assert info[0]["name"] == "Students who are Art & Design majors Track"
+    dance = names(("Prerequisite Courses for Dance Majors", "Requirements for Dance Majors"),
+                  ("Required Courses for Dance Majors", "Requirements for Dance Majors"),
+                  ("Required Courses for Theatre Majors", "Requirements for Theatre Majors"))
+    assert [g["name"] for g in dance] == ["Dance Majors Track", "Dance Majors Track", "Theatre Majors Track"]
+    # one heading is no choice, and requirements for everyone aren't an option
+    same = [("One Water Primary Field", "x"), ("Core", "Core Requirements for all Theatre Majors")]
+    assert [g["name"] for g in names(*same)] == [n for n, _ in same]
+
+
+def test_quantitative_reasoning_rows_are_one_course_each():
+    rows = [{"kind": "comment", "text": t, "hours": ""}
+            for t in ("Quantitative Reasoning I", "Quantitative Reasoning II (QRI or QRII)")]
+    [first] = catalog_import.gened_groups(rows[:1], False)
+    assert (first["n"], first["from"]) == (1, ["gened:QR1"])
+    [both] = catalog_import.gened_groups(rows, False)
+    assert (both["n"], both["min_from"]) == (2, {"gened:QR1": 1})
+    assert both["name"] == "Quantitative Reasoning I; Quantitative Reasoning II (QRI or QRII)"
+
+
+def test_fulfilled_by_lets_only_the_named_program_courses_count():
+    groups = [{"id": "acp", "name": "Advanced Composition", "kind": "gened", "notes": ["fulfilled by ABE 469"]},
+              {"id": "sbs", "name": "Social", "kind": "gened", "notes": ["fulfilled by ECON 102 or ACE 100"]},
+              {"id": "hum", "name": "Humanities", "kind": "gened", "notes": ["see ABE 141"]},
+              {"id": "core", "name": "Core", "courses": ["ABE 469", ["ECON 102", "ECON 103"], "ABE 141"]}]
+    rules = catalog_import.program_gened_rules(groups, ACCY)
+    assert [r["courses"] for r in rules] == [["ABE 469"], ["ECON 102"]]  # ACE 100 isn't in the program's lists
+    assert rules[0]["quote"] == "Advanced Composition: fulfilled by ABE 469"
+    cs = [*groups, {"id": "cs-nw", "name": "Non-Western", "kind": "gened", "exclusive": "cultural-studies"}]
+    assert catalog_import.program_gened_rules(cs, ACCY)[0]["between"] == ["program", "cultural-studies"]
+    assert catalog_import.program_gened_rules(cs[:3], ACCY) == []  # no program groups
+
+
+_CLIENT = httpx.Client  # the real one, before a test replaces it
+
+
+def _catalog(monkeypatch, tmp_path, answer):
+    """catalog_import's own httpx.Client, answered by `answer(url)` instead of the network, with an empty cache."""
+    monkeypatch.setattr(catalog_import.httpx, "Client", lambda **kw: _CLIENT(
+        transport=httpx.MockTransport(lambda req: answer(str(req.url))), follow_redirects=True))
+    monkeypatch.setattr(catalog_import, "CACHE", tmp_path)
+    monkeypatch.setattr(catalog_import, "with_retries", lambda send: send())  # no waiting between tries
+    monkeypatch.setattr(catalog_import, "files", lambda: {"a": {"generated": "x", "catalog_year": "2026-2027"}})
+
+
+def test_a_blocked_catalog_fails_the_year_check(monkeypatch, tmp_path, capsys):
+    blocked = httpx.Response(202, headers={"x-amzn-waf-action": "challenge"})
+    _catalog(monkeypatch, tmp_path, lambda url: blocked)
+    assert catalog_import.main(["--check-year"]) == 1
+    assert "HTTP 202 (WAF challenge)" in capsys.readouterr().err
+    for year, code in (("2020-2021", 0), ("2099-2100", 10)):
+        page = f"<title>{year} Course Catalog</title>"
+        _catalog(monkeypatch, tmp_path, lambda url, page=page: httpx.Response(200, text=page))
+        assert catalog_import.main(["--check-year"]) == code
+
+
+def test_an_import_blocked_partway_writes_nothing(monkeypatch, tmp_path, capsys):
+    index = "".join(f'<a href="/undergraduate/bus/p{i}-bs/">a</a>' for i in range(9))
+    asked = []
+
+    def answer(url):
+        asked.append(url)
+        return httpx.Response(200, text=index) if url == catalog_import.INDEX else httpx.Response(202)
+
+    _catalog(monkeypatch, tmp_path, answer)
+    monkeypatch.setattr(catalog_import, "write", lambda *a: pytest.fail("wrote a file"))
+    assert catalog_import.main(["--only", "majors", "--delay", "0"]) == 1
+    assert "9 of 9 catalog pages couldn't be read" in capsys.readouterr().err
+    assert len(asked) == 1 + catalog_import.BLOCKED  # it stops asking

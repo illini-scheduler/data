@@ -90,3 +90,18 @@ jobs:
             esac
           done
           gh pr merge "$BRANCH" --merge --delete-branch || echo "::warning::Not merged: the pull request stays open for a person"
+      # Without this a blocked catalog looks like an unchanged one, and the site keeps last year's requirements (#8)
+      - name: Open an issue when the catalog can't be read (unless one is already open)
+        if: failure() || cancelled() # cancelled: the job ran out of time
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TITLE="Catalog rollover: the monthly check failed"
+          open=$(gh issue list --state open --search "\"$TITLE\" in:title" --json title --jq "map(select(.title == \"$TITLE\")) | length")
+          if [ "$open" != "0" ]; then echo "An open issue already covers this."; exit 0; fi
+          {
+            echo "\`catalog.yml\` failed: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo
+            echo "Until it passes, the degree files stay on the catalog year they have, even if a newer catalog is out. If the log says the catalog answered HTTP 202 (WAF challenge), catalog.illinois.edu is blocking the importer (#8)."
+          } > failed.md
+          gh issue create --title "$TITLE" --label maintenance --label data-pipeline --body-file failed.md

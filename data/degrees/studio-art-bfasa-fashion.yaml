@@ -36,6 +36,21 @@ double_counting:
   quote: Individual courses will be approved to satisfy only one General Education requirement except as follows. Exceptions
     are the Advanced Composition, Quantitative Reasoning II, and the Cultural Studies requirements.
   source: https://gened.illinois.edu/faculty-staff/details-criteria/
+- allow: true
+  between:
+  - program
+  - cultural-studies
+  quote: These courses may fulfill other curricular requirements
+  source: https://gened.illinois.edu/requirements/
+- allow: true
+  between:
+  - program
+  - gened
+  courses:
+  - ARTH 110
+  - ARTS 220
+  quote: 'Humanities & the Arts (6 hours): fulfilled by ARTH 110 and ARTS 220'
+  source: https://catalog.illinois.edu/undergraduate/faa/studio-art-bfasa/fashion/
 groups:
 - id: comp1
   name: Composition I

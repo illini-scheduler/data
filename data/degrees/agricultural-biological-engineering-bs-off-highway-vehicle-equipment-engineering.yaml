@@ -36,6 +36,58 @@ double_counting:
   quote: Individual courses will be approved to satisfy only one General Education requirement except as follows. Exceptions
     are the Advanced Composition, Quantitative Reasoning II, and the Cultural Studies requirements.
   source: https://gened.illinois.edu/faculty-staff/details-criteria/
+- allow: true
+  between:
+  - program
+  - cultural-studies
+  quote: These courses may fulfill other curricular requirements
+  source: https://gened.illinois.edu/requirements/
+- allow: true
+  between:
+  - program
+  - gened
+  courses:
+  - ABE 469
+  quote: 'Advanced Composition: fulfilled by ABE 469'
+  source: https://catalog.illinois.edu/undergraduate/eng_aces/agricultural-biological-engineering-bs/off-highway-vehicle-equipment-engineering/
+- allow: true
+  between:
+  - program
+  - gened
+  courses:
+  - CHEM 102
+  - CHEM 104
+  - PHYS 211
+  - PHYS 212
+  quote: 'Natural Sciences & Technology (6 hours): fulfilled by CHEM 102, CHEM 104, PHYS 211, and PHYS 212'
+  source: https://catalog.illinois.edu/undergraduate/eng_aces/agricultural-biological-engineering-bs/off-highway-vehicle-equipment-engineering/
+- allow: true
+  between:
+  - program
+  - gened
+  courses:
+  - ECON 102
+  - ACE 100
+  - ACE 210
+  - ACE 251
+  - ACE 255
+  quote: 'Social & Behavioral Sciences (6 hours): fulfilled by ECON 102, ACE 100, ACE 210, ACE 251, or ACE 255 and one other
+    course approved as Social and Behavioral Sciences'
+  source: https://catalog.illinois.edu/undergraduate/eng_aces/agricultural-biological-engineering-bs/off-highway-vehicle-equipment-engineering/
+- allow: true
+  between:
+  - program
+  - gened
+  courses:
+  - CS 101
+  - MATH 221
+  - MATH 231
+  - MATH 241
+  - PHYS 211
+  - PHYS 212
+  quote: 'Quantitative Reasoning (2 courses, at least one course must be Quantitative Reasoning I): fulfilled by CS 101, MATH
+    220 or MATH 221, MATH 231, MATH 241, PHYS 211, and PHYS 212'
+  source: https://catalog.illinois.edu/undergraduate/eng_aces/agricultural-biological-engineering-bs/off-highway-vehicle-equipment-engineering/
 groups:
 - id: comp1
   name: Composition I

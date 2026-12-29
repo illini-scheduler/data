@@ -274,6 +274,9 @@ def validate(doc: Any, name: str = "?") -> Degree:
         if "approved_for" in r and ("between" not in r or not _str_list(r["approved_for"]) or not r["approved_for"]
                                     or any(x not in GENED_CODES for x in r["approved_for"])):
             errs.append(f"{where}: 'approved_for' goes with 'between' and lists gen-ed codes ({sorted(GENED_CODES)})")
+        if "courses" in r and ("between" not in r or not _str_list(r["courses"]) or not r["courses"]
+                               or any(not CODE_RE.match(x) for x in r["courses"])):
+            errs.append(f"{where}: 'courses' goes with 'between' and lists course codes")
         if not r.get("quote") or not str(r.get("source", "")).startswith("https://"):
             errs.append(f"{where}: needs the 'quote' it rests on and its 'source' URL")
 

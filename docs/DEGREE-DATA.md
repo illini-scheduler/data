@@ -91,7 +91,9 @@ double_counting:
 
 `approved_for` (gen-ed codes, with `between` only) narrows a rule to courses approved for one of those categories and
 at least one more; it's how the campus exception for Advanced Composition and Quantitative Reasoning II is written
-(DECISIONS.md D32). An advisor's answer is a rule too: put their role and the date in `quote` and a written policy URL,
+(DECISIONS.md D32). `courses` (course codes, with `between` only) narrows a rule to the courses its quote names: a
+page without the "Some Gen Ed requirements may be met..." sentence that says "fulfilled by ABE 469" under Advanced
+Composition lets ABE 469 count there, and no other program course (data#21). An advisor's answer is a rule too: put their role and the date in `quote` and a written policy URL,
 if they give one, in `source`.
 
 ## Overlap with the major (minors)
@@ -121,6 +123,11 @@ There is no `tracks` key: a track is the groups whose `name` ends in "Track" (`M
 Track`), which is how the importer already writes them. Two or more different track names make a choice. The checklist
 then shows a **Track** picker, counts only the picked track's groups (`withTrack` in `web/lib/degree.ts`), and keeps a
 "Pick a track" requirement open until one is picked; the pick travels in the share link as `tr=` (DECISIONS.md D58.1).
+
+The importer also names a choice the catalog doesn't call a track (`name_tracks`, data#21): two or more "... Primary
+Field" headings (Environmental Engineering), or requirements by major ("Course requirements for students who are ...",
+"Requirements for Dance Majors"). Each group gets a note that quotes the catalog's own heading. Civil Engineering's
+primary and secondary fields are not read this way yet: a student picks one of each, and the site has one picker.
 
 To make a track choice work by hand, give each of its groups the same `name` ending in "Track". A list of options by
 area that isn't named that way (Industrial Engineering's "Track Option Electives") isn't a choice yet.
@@ -171,8 +178,8 @@ sample_sequence:
 ```
 
 The degree files get these on the next import. On 2026-12-04 the catalog answered non-browser requests with an AWS
-WAF challenge (HTTP 202, `x-amzn-waf-action: challenge`), so the import couldn't fetch pages, and none of the files has
-the links yet. Saving the pages from a browser into `data/raw/catalog/` and running `--offline` works.
+WAF challenge (HTTP 202, `x-amzn-waf-action: challenge`), and still did on 2026-12-29, so the import can't fetch
+pages. Only the 7 programs whose pages are saved in `fixtures/catalog/` have the links so far. Saving the pages from a browser into `data/raw/catalog/` and running `--offline` works.
 
 ## Importing every program
 

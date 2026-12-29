@@ -46,6 +46,12 @@ double_counting:
   quote: At least one (1) of the CS courses used for technical electives must be chosen from the list below of CS courses
     satisfying the team project requirement.
   source: https://catalog.illinois.edu/undergraduate/engineering/computer-science-bs/
+course_map:
+  url: https://grainger.illinois.edu/academics/undergraduate/majors-and-minors/cs-map
+  label: dynamic and static curricular maps
+sample_sequence:
+  url: https://catalog.illinois.edu/undergraduate/engineering/computer-science-bs/#samplesequencetext
+  label: Sample Sequence
 groups:
 - id: comp1
   name: Composition I
