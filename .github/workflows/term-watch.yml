@@ -13,6 +13,22 @@ permissions:
   issues: write
 
 jobs:
+  # GitHub switches off scheduled workflows after 60 days without activity in a public repository; switching each one on
+  # again restarts the count (illini-scheduler#609). One a person switched off (disabled_manually) stays off.
+  schedules:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Keep every scheduled workflow on
+        run: |
+          api="repos/$GITHUB_REPOSITORY/actions/workflows"
+          ids=$(gh api --paginate "$api" --jq '.workflows[] | select((.path | startswith(".github/")) and (.state == "active" or .state == "disabled_inactivity")) | .id')
+          for id in $ids; do gh api -X PUT "$api/$id/enable"; done
+
   check:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
