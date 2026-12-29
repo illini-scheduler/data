@@ -110,7 +110,7 @@ answers it stops for the night.
 | Workflow | When | What |
 | --- | --- | --- |
 | `nightly.yml` | 09:00 UTC, manual | Refreshes every source, checks the export and publishes it to `site-data` (above) |
-| `term-watch.yml` | Daily, 11:53 UTC | Opens an issue here if Course Explorer has published a newer fall or spring term and the site still hasn't moved to it (the nightly rolls over by itself: `pipeline/terms.py`, below), a published summer or winter isn't in `open_terms` after 3 nights, or an open term has had no dates for 7 nights. The nights are counted in a file kept in the Actions cache |
+| `term-watch.yml` | Daily, 11:53 UTC | Keeps every scheduled workflow switched on (GitHub turns them off after 60 days without activity). Opens an issue here if Course Explorer has published a newer fall or spring term and the site still hasn't moved to it (the nightly rolls over by itself: `pipeline/terms.py`, below), a published summer or winter isn't in `open_terms` after 3 nights, or an open term has had no dates for 7 nights. The nights are counted in a file kept in the Actions cache |
 | `catalog.yml` | The 1st of each month | When catalog.illinois.edu moves to a new year, re-reads every program (`catalog_import --prune`), opens a pull request with what changed, runs CI on it and merges it when CI passes. Fails and opens an issue here when the catalog can't be read |
 | `citl-watch.yml` | Mondays | Opens an issue here with the diff when CITL's AP, IB, SAT or ACT tables change |
 | `data-check.yml` | The 10th of January, April, July and October | Opens the quarterly data check issue here |
