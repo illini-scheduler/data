@@ -32,6 +32,13 @@ def page(name, course):
     # GEOL 118 30379: two prices
     ("Day1Access course materials cost $44.58 and $64.48. For more information see https://go.illinois.edu/Day1Access.",
      {("day1access", "Day1Access course materials", None, "$44.58 and $64.48")}),
+    # three prices, with commas: SPED 410 and PS 321, Spring 2027
+    ("Day1Access course materials cost $43.24, $20.00, and $10.98. For more information see "
+     "https://go.illinois.edu/Day1Access.",
+     {("day1access", "Day1Access course materials", None, "$43.24, $20.00, and $10.98")}),
+    ("Day1Access course materials cost $32.94,$44.72 and $40.28. For more information see "
+     "https://go.illinois.edu/Day1Access.",
+     {("day1access", "Day1Access course materials", None, "$32.94,$44.72 and $40.28")}),
     # CHEM 223 31611
     ("Students registered for CHEM 223 will be charged a lab fee of $40.00. Restrictions will be removed on June 1st "
      "at 10:00 a.m.", {("fee", "Lab fee", "required", "$40.00")}),
