@@ -41,6 +41,9 @@ double_counting:
   - gened
   quote: Some Gen Ed requirements may be met by courses required and/or electives in the program.
   source: https://catalog.illinois.edu/undergraduate/bus/accountancy-bs/
+sample_sequence:
+  url: https://catalog.illinois.edu/undergraduate/bus/accountancy-bs/#samplesequencetext
+  label: Sample Sequence
 groups:
 - id: comp1
   name: Composition I

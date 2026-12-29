@@ -56,7 +56,7 @@ groups:
   - TAM 211
   - TAM 212
   id: environmental-engineering-technical-core-3
-- name: Energy & Environmental Sustainability Primary Field
+- name: Energy & Environmental Sustainability Primary Field Track
   section: Primary Fields (Students choose one of five (5) Primary Fields)
   rule: all
   courses:
@@ -71,8 +71,10 @@ groups:
   - PHYS 212
   notes:
   - 'Catalog total: 30 hours.'
+  - The catalog's heading is "Energy & Environmental Sustainability Primary Field"; it is named a track here so the checklist
+    can ask which one applies to you.
   id: energy-environmental-sustainability-prim-4
-- name: Climate & Environmental Sustainability Primary Field
+- name: Climate & Environmental Sustainability Primary Field Track
   section: Primary Fields (Students choose one of five (5) Primary Fields)
   rule: all
   courses:
@@ -89,8 +91,10 @@ groups:
   - PHYS 213
   notes:
   - 'Catalog total: 31 hours.'
+  - The catalog's heading is "Climate & Environmental Sustainability Primary Field"; it is named a track here so the checklist
+    can ask which one applies to you.
   id: climate-environmental-sustainability-pri-5
-- name: Water Systems & Sustainability Primary Field
+- name: Water Systems & Sustainability Primary Field Track
   section: Primary Fields (Students choose one of five (5) Primary Fields)
   rule: all
   courses:
@@ -109,8 +113,10 @@ groups:
   - PHYS 213
   notes:
   - 'Catalog total: 32 hours.'
+  - The catalog's heading is "Water Systems & Sustainability Primary Field"; it is named a track here so the checklist can
+    ask which one applies to you.
   id: water-systems-sustainability-primary-fie-6
-- name: Public Health Engineering Primary Field
+- name: Public Health Engineering Primary Field Track
   section: Primary Fields (Students choose one of five (5) Primary Fields)
   rule: all
   courses:
@@ -126,8 +132,10 @@ groups:
   - PHYS 213
   notes:
   - 'Catalog total: 30 hours.'
+  - The catalog's heading is "Public Health Engineering Primary Field"; it is named a track here so the checklist can ask
+    which one applies to you.
   id: public-health-engineering-primary-field-7
-- name: One Water Primary Field
+- name: One Water Primary Field Track
   section: Primary Fields (Students choose one of five (5) Primary Fields)
   rule: all
   courses:
@@ -142,6 +150,9 @@ groups:
   - CHEM 360
   - PHYS 213
   id: one-water-primary-field-8
+  notes:
+  - The catalog's heading is "One Water Primary Field"; it is named a track here so the checklist can ask which one applies
+    to you.
 - name: Free Electives
   section: Free Electives
   rule: manual

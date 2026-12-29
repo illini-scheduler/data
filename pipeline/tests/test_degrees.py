@@ -243,3 +243,11 @@ def test_minor_overlap_rules_in_the_data_quote_their_own_page():
     assert "min_level" not in with_rules["dance-minor"]
     assert with_rules["agricultural-consumer-environmental-sciences-minor"]["min_level"] == 400
     assert with_rules["public-relations-minor"].get("minors_too") is not True  # "distinct from ... their major"
+
+
+def test_a_rules_courses_go_with_between_and_are_codes():
+    rule = {"allow": True, "between": ["program", "gened"], "courses": ["FIN 221"], "quote": "q", "source": "https://x"}
+    assert validate(doc(double_counting=[rule])).double_counting[0]["courses"] == ["FIN 221"]
+    for bad in ([], ["fin221"], "FIN 221"):
+        with pytest.raises(DegreeError, match="'courses' goes with 'between'"):
+            validate(doc(double_counting=[{**rule, "courses": bad}]))

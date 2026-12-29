@@ -19,7 +19,7 @@ not_open_to:
   source: https://catalog.illinois.edu/undergraduate/faa/minors/musical-theatre-performing-artists/
   caveat: 'Eligible majors must also apply and audition: only students admitted by the School of Music may earn it.'
 groups:
-- name: Prerequisite Courses for Dance Majors
+- name: Dance Majors Track
   section: Requirements for Dance Majors
   rule: all
   courses:
@@ -29,7 +29,10 @@ groups:
   - MUS 222
   - THEA 170
   id: prerequisite-courses-for-dance-majors-1
-- name: Required Courses for Dance Majors
+  notes:
+  - The catalog's heading is "Prerequisite Courses for Dance Majors"; it is named a track here so the checklist can ask which
+    one applies to you.
+- name: Dance Majors Track
   section: Requirements for Dance Majors
   rule: all
   courses:
@@ -38,12 +41,17 @@ groups:
   - - DANC 209
     - DANC 212
   id: required-courses-for-dance-majors-2
-- name: Elective Courses for Dance Majors
+  notes:
+  - The catalog's heading is "Required Courses for Dance Majors"; it is named a track here so the checklist can ask which
+    one applies to you.
+- name: Dance Majors Track
   section: Requirements for Dance Majors
   rule: manual
   notes:
   - 'Catalog total: 6 hours.'
   - 'Choose six (6) hours from these courses:'
+  - The catalog's heading is "Elective Courses for Dance Majors"; it is named a track here so the checklist can ask which
+    one applies to you.
   courses:
   - MUSC 468
   - MUSC 469
@@ -51,7 +59,7 @@ groups:
   - MUS 422
   - MUS 472
   id: elective-courses-for-dance-majors-3
-- name: Prerequisite Courses for Theatre Majors, Acting Concentration
+- name: Theatre Majors in the Acting Concentration Track
   section: Requirements for Theatre Majors in the Acting Concentration
   rule: all
   courses:
@@ -62,7 +70,10 @@ groups:
   - - DANC 116
     - DANC 216
   id: prerequisite-courses-for-theatre-majors-4
-- name: Required Courses for Theatre Majors, Acting Concentration
+  notes:
+  - The catalog's heading is "Prerequisite Courses for Theatre Majors, Acting Concentration"; it is named a track here so
+    the checklist can ask which one applies to you.
+- name: Theatre Majors in the Acting Concentration Track
   section: Requirements for Theatre Majors in the Acting Concentration
   rule: all
   courses:
@@ -71,12 +82,17 @@ groups:
   - - DANC 209
     - DANC 212
   id: required-courses-for-theatre-majors-acti-5
-- name: Elective Courses for Theatre Majors, Acting Concentration
+  notes:
+  - The catalog's heading is "Required Courses for Theatre Majors, Acting Concentration"; it is named a track here so the
+    checklist can ask which one applies to you.
+- name: Theatre Majors in the Acting Concentration Track
   section: Requirements for Theatre Majors in the Acting Concentration
   rule: manual
   notes:
   - 'Catalog total: 6 hours.'
   - 'Choose six (6) hours from these courses:'
+  - The catalog's heading is "Elective Courses for Theatre Majors, Acting Concentration"; it is named a track here so the
+    checklist can ask which one applies to you.
   courses:
   - MUSC 468
   - MUSC 469
@@ -84,9 +100,11 @@ groups:
   - MUS 422
   - MUS 472
   id: elective-courses-for-theatre-majors-acti-6
-- name: Elective Courses for Theatre Majors, Acting Concentration
+- name: Theatre Majors in the Acting Concentration Track
   section: Requirements for Theatre Majors in the Acting Concentration
   rule: manual
   notes:
   - Total Minimum Hours for Theatre Majors, Acting Concentration to Complete the Minor
+  - The catalog's heading is "Elective Courses for Theatre Majors, Acting Concentration"; it is named a track here so the
+    checklist can ask which one applies to you.
   id: elective-courses-for-theatre-majors-acti-7

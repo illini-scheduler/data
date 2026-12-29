@@ -33,6 +33,12 @@ double_counting:
   quote: Individual courses will be approved to satisfy only one General Education requirement except as follows. Exceptions
     are the Advanced Composition, Quantitative Reasoning II, and the Cultural Studies requirements.
   source: https://gened.illinois.edu/faculty-staff/details-criteria/
+- allow: true
+  between:
+  - program
+  - cultural-studies
+  quote: These courses may fulfill other curricular requirements
+  source: https://gened.illinois.edu/requirements/
 groups:
 - name: Degree Requirements
   section: Degree Requirements
@@ -89,7 +95,7 @@ groups:
   - gened:US
   exclusive: cultural-studies
 - id: qr
-  name: Quantitative Reasoning I
+  name: Quantitative Reasoning I; Quantitative Reasoning II (QRI or QRII)
   section: General Education
   kind: gened
   rule: n_of
@@ -97,15 +103,8 @@ groups:
   from:
   - gened:QR1
   - gened:QR2
-- id: qr-2
-  name: Quantitative Reasoning II (QRI or QRII)
-  section: General Education
-  kind: gened
-  rule: n_of
-  n: 2
-  from:
-  - gened:QR1
-  - gened:QR2
+  min_from:
+    gened:QR1: 1
 - id: gened-9
   name: Three years of one language other than English in high school or completion of t
   section: General Education

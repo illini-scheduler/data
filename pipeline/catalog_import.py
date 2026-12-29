@@ -3,7 +3,7 @@
     python -m pipeline.catalog_import            # fetch (cached in data/raw/catalog, 1 request/s) and write the files
     python -m pipeline.catalog_import --offline  # re-parse the cached pages only
     python -m pipeline.catalog_import --only minors   # just the minors (or --only majors, --only certificates)
-    python -m pipeline.catalog_import --check-year    # exit 10 when the catalog is a newer year than the files
+    python -m pipeline.catalog_import --check-year    # exit 10 when the catalog is a newer year, 1 if unread
     python -m pipeline.catalog_import --prune --report F   # the yearly rollover (catalog.yml, site DECISIONS D131)
 
 The catalog lays requirements out as course-list tables. This reads only what the tables state outright: course lists
@@ -208,9 +208,14 @@ def concentration_links(page: str | bytes, url: str) -> list[str]:
     return [f"{CATALOG}{u}" for u in sorted(set(re.findall(rf'href="({re.escape(base)}[a-z0-9-]+/)"', text)))]
 
 
+BLOCKED = 5  # pages in a row: the catalog is turning the importer away, not missing a page
+
+
 def fetch_all(urls: list[str], delay: float = 1.0, offline: bool = False, client: Any = None) -> dict[str, bytes]:
-    """Each page once, cached on disk; at most one request per `delay` seconds."""
+    """Each page once, cached on disk; at most one request per `delay` seconds. Stops asking after `BLOCKED` pages in a
+    row that can't be read."""
     CACHE.mkdir(parents=True, exist_ok=True)
+    misses = 0
     out: dict[str, bytes] = {}
     http = client or (None if offline else httpx.Client(headers={"User-Agent": USER_AGENT}, timeout=30,
                                                         follow_redirects=True))
@@ -222,13 +227,15 @@ def fetch_all(urls: list[str], delay: float = 1.0, offline: bool = False, client
             if path.exists():
                 out[u] = path.read_bytes()
                 continue
-            if http is None:
+            if http is None or misses >= BLOCKED:
                 continue
             r = with_retries(partial(http.get, u))
             if r.status_code == 200:
                 path.write_bytes(r.content)
                 out[u] = r.content
+                misses = 0
             else:
+                misses += 1
                 print(f"warn: {u}: HTTP {r.status_code}", file=sys.stderr)
             time.sleep(delay)
     finally:
@@ -316,6 +323,13 @@ def gened_groups(rows: list[dict], has_program_quote: bool) -> list[dict]:
         elif "western/comparative" in low:
             groups.append({"id": "cs-wcc", "name": t, **base, "rule": "n_of", "n": 1, "from": ["gened:WCC"],
                            "exclusive": "cultural-studies"})
+        elif low == "quantitative reasoning i":  # Secondary Education: a row for each course, this one and the next
+            groups.append({"id": "qr", "name": t, **base, "rule": "n_of", "n": 1, "from": ["gened:QR1"]})
+        elif (low.startswith("quantitative reasoning ii") and groups
+              and groups[-1]["name"] == "Quantitative Reasoning I"):
+            # "Quantitative Reasoning II (QRI or QRII)": with the row above, the campus rule of two courses, one QR I
+            groups[-1].update(name=f"{groups[-1]['name']}; {t}", n=2, **{"from": ["gened:QR1", "gened:QR2"]},
+                              min_from={"gened:QR1": 1})
         elif low.startswith("quantitative reasoning"):
             g = {"id": "qr", "name": t, **base, "rule": "n_of", "n": 2, "from": ["gened:QR1", "gened:QR2"]}
             if "at least one" in low:
@@ -410,7 +424,11 @@ def program_groups(rows: list[dict], section: str, start_index: int, fresh: bool
                  for (p, a), (_, b) in zip(seg["parts"], [*seg["parts"][1:], ("", len(items))], strict=False)]
         if items and seg["pick"] and seg["pick"] <= len(items) and not lead:
             # "Cognitive Neuroscience Advanced Course (choose two):", or "Group 1 (choose one):" over several lists
-            g.update(rule="n_of", n=seg["pick"], courses=listed, notes=[f"Choose {seg['pick']}.", *parts])
+            # "(choose 1 or 2)" needs one, and keeps the catalog's words
+            words = PICK.search(seg["name"] or "")
+            either = words and re.search(r"\bor\b", words.group())
+            choose = words.group()[1:-1].capitalize() if words and either else f"Choose {seg['pick']}"
+            g.update(rule="n_of", n=seg["pick"], courses=listed, notes=[f"{choose}.", *parts])
         elif items and not lead and not prose and not named_choice and (not seg["listish"] or len(items) == 1):
             # a colon heading over a single course ("Developmental Psychology Core Course:") is no choice
             g.update(rule="all", courses=listed)
@@ -509,6 +527,51 @@ def program_groups(rows: list[dict], section: str, start_index: int, fresh: bool
     return groups
 
 
+# Headings for requirements only one of which applies to a student, that the catalog doesn't call tracks: "One Water
+# Primary Field", "Course requirements for students who are Art & Design majors:", "Requirements for Dance Majors".
+OPTION = re.compile(r"^(.+ Primary Field)$|"
+                    r"^(?:Course )?Requirements for (students who are .+?|.*\bMajors\b.*?):?$", re.I)
+
+
+def name_tracks(groups: list[dict]) -> None:
+    """Name the groups under such headings "... Track", when there are two or more to pick from, so the checklist asks
+    for one and shows only its groups (docs/DEGREE-DATA.md, Tracks). A note on each quotes the catalog's own heading."""
+    found = [OPTION.match(g["name"]) or OPTION.match(g.get("section", "")) for g in groups]
+    options = [(m.group(1) or m.group(2)) if m else None for m in found]
+    if len({o for o in options if o}) < 2:
+        return
+    for g, o in zip(groups, options, strict=True):
+        if o:
+            quote = (f'The catalog\'s heading is "{g["name"]}"; it is named a track here so the checklist can ask '
+                     "which one applies to you.")
+            g["notes"] = [*g.get("notes", []), quote]
+            g["name"] = f"{o[0].upper()}{o[1:]} Track"
+
+
+def program_gened_rules(groups: list[dict], url: str) -> list[dict[str, Any]]:
+    """Double-counting rules between program and gen-ed groups for a page without PROGRAM_GENED_QUOTE: Cultural Studies
+    courses "may fulfill other curricular requirements", and a gen-ed row that says "fulfilled by ABE 469" lets the
+    program courses it names count there (`courses`), and no others."""
+    program = {c for g in groups if g.get("kind") != "gened" for x in g.get("courses", [])
+               for alt in (x if isinstance(x, list) else [x]) for c in alt.split(" + ")}
+    if not program:
+        return []
+    rules: list[dict[str, Any]] = []
+    if any(g.get("exclusive") == "cultural-studies" for g in groups):
+        rules.append({"allow": True, "between": ["program", "cultural-studies"],
+                      "quote": "These courses may fulfill other curricular requirements", "source": GENED_RULES_SOURCE})
+    for g in groups:
+        if g.get("kind") != "gened" or g.get("exclusive") == "cultural-studies":
+            continue
+        for note in g.get("notes", []):
+            named = [f"{s} {n}" for s, n in CODE_RE.findall(note)] if note.lower().startswith("fulfilled by") else []
+            courses = [c for c in dict.fromkeys(named) if c in program]
+            if courses:
+                rules.append({"allow": True, "between": ["program", "gened"], "courses": courses,
+                              "quote": f"{g['name']}: {note}", "source": url})
+    return rules
+
+
 MAP_TEXT = re.compile(r"\bmaps?\b", re.I)
 
 
@@ -594,6 +657,8 @@ def parse_program(page: str | bytes, url: str, read_on: str) -> dict:
                       "quote": TWO_CATEGORIES_QUOTE, "source": GENED_POLICY_SOURCE})
     if has_quote:
         rules.append({"allow": True, "between": ["program", "gened"], "quote": PROGRAM_GENED_QUOTE, "source": url})
+    else:
+        rules.extend(program_gened_rules(groups, url))
     if not any(g.get("exclusive") for g in groups):
         rules = [r for r in rules
                  if r.get("within") != "cultural-studies" and "cultural-studies" not in list(r.get("between") or [])]
@@ -603,6 +668,7 @@ def parse_program(page: str | bytes, url: str, read_on: str) -> dict:
         if minor and g["name"] == "Requirements":
             g["name"] = "Required courses" if g["rule"] == "all" else "More requirements"
             g["id"] = f"{_slug(g['name'])}-{g['id'].rsplit('-', 1)[1]}"
+    name_tracks(groups)
     hours = int(total.group(1)) if total else sums[-1] if minor and sums else None
     seen: dict[str, int] = {}
     for g in groups:  # a page with several gen-ed or concentration tables can repeat an id
@@ -768,10 +834,16 @@ def main(argv: list[str] | None = None) -> int:
     before = files()
     if args.check_year:
         with httpx.Client(headers={"User-Agent": USER_AGENT}, timeout=30, follow_redirects=True) as client:
-            year = index_year(client.get(INDEX).raise_for_status().content)
+            r = client.get(INDEX)
+        year = index_year(r.content) if r.status_code == 200 else None
         have = files_year(before)
-        print(f"catalog {year or 'year not found'}; degree files {have or 'none'}")
-        return 10 if year and year > have else 0
+        if not year:  # an unread catalog is not an unchanged one: a WAF challenge answers 202 with no page (data#8)
+            waf = r.headers.get("x-amzn-waf-action")
+            print(f"error: could not read the catalog's year: {INDEX} answered HTTP {r.status_code}"
+                  f"{f' (WAF {waf})' if waf else ''}. The degree files stay at {have or 'none'}.", file=sys.stderr)
+            return 1
+        print(f"catalog {year}; degree files {have or 'none'}")
+        return 10 if year > have else 0
     urls: list[str] = []
     if args.only in (None, "certificates"):
         page = fetch_all([LAS_CERTIFICATES], args.delay, args.offline).get(LAS_CERTIFICATES)
@@ -802,12 +874,18 @@ def main(argv: list[str] | None = None) -> int:
             print("warn: could not read the catalog's minors index; minors are not updated", file=sys.stderr)
     pages = fetch_all(urls, args.delay, args.offline)
     urls = with_concentrations(urls, pages, lambda subs: fetch_all(subs, args.delay, args.offline))
+    unread = [u for u in urls if u not in pages]
+    if not args.offline and len(unread) > 0.1 * len(urls):  # blocked partway: don't pass off a part as the catalog
+        print(f"error: {len(unread)} of {len(urls)} catalog pages couldn't be read; nothing was written",
+              file=sys.stderr)
+        return 1
     hand = set()
     for f in DEGREES_DIR.glob("*.yaml"):
         text = f.read_text(encoding="utf-8")
         if "generated:" not in text:
             hand.add(str((yaml.safe_load(text) or {}).get("source", "")))
-    written = kept = failed = 0
+    written = kept = 0
+    failed = len(unread)
     rules: dict[str, int] = {}
     for u in urls:
         if u not in pages:

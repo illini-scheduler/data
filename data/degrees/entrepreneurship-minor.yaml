@@ -26,7 +26,8 @@ groups:
   id: core-courses-requirement-1
 - name: Entrepreneurship, the Economy, and Society (choose 1)
   section: Degree Requirements
-  rule: all
+  rule: n_of
+  n: 1
   courses:
   - ANTH 279
   - ECON 402
@@ -38,10 +39,14 @@ groups:
   - PS 356
   notes:
   - 'Catalog total: 3 hours.'
+  - Choose 1.
   id: entrepreneurship-the-economy-and-society-2
 - name: Applications of Entrepreneurship (choose 0, 1, or 2)
   section: Degree Requirements
-  rule: all
+  rule: manual
+  notes:
+  - The catalog lists these courses under Applications of Entrepreneurship (choose 0, 1, or 2); see the catalog page for the
+    rule.
   courses:
   - ACE 280
   - ADV 301
@@ -61,7 +66,8 @@ groups:
   id: applications-of-entrepreneurship-choose-3
 - name: Business, Innovation, and Entrepreneurship (choose 1 or 2)
   section: Degree Requirements
-  rule: all
+  rule: n_of
+  n: 1
   courses:
   - ACCY 200
   - ACE 220
@@ -91,10 +97,15 @@ groups:
   - TE 390
   - TE 450
   - TE 466
+  notes:
+  - Choose 1 or 2.
   id: business-innovation-and-entrepreneurship-4
 - name: Complementary Competencies for Entrepreneurs (choose 0 or 1)
   section: Degree Requirements
-  rule: all
+  rule: manual
+  notes:
+  - The catalog lists these courses under Complementary Competencies for Entrepreneurs (choose 0 or 1); see the catalog page
+    for the rule.
   courses:
   - ACE 242
   - ACE 243
