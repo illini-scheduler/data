@@ -104,7 +104,7 @@ FREE = [
     ("Canvas", re.compile(r"\bCanvas\b(?! (?:board|panel|painting|bag|tote|print))")),
 ]
 
-_DAY1 = re.compile(rf"day ?1 ?access course materials? cost ((?:{MONEY})(?:,? (?:and|or) {MONEY})*)")
+_DAY1 = re.compile(rf"day ?1 ?access course materials? cost ({MONEY}(?:(?:,? (?:and|or)|,) ?{MONEY})*)")
 _FEE = [
     ("Lab fee", re.compile(rf"\blab(?:oratory)? fee of ({MONEY})|({MONEY}) lab(?:oratory)? fee\b")),
     ("Class materials fee", re.compile(rf"({MONEY}) (?:class|course) materials? fee\b|"
