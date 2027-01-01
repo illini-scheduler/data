@@ -156,7 +156,7 @@ jobs:
     runs-on: ubuntu-24.04
     environment: site-data
     steps:
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           name: site-data
           path: export
