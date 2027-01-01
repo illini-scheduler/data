@@ -1,11 +1,11 @@
 pandas>=3.1.2
 httpx>=0.29.0
 lxml>=6.2.1
-pyyaml>=6.0.4
+pyyaml>=6.0.5
 pytest>=9.2.0
-pytest-xdist>=3.8.0
-hypothesis>=6.170.27
-ruff>=0.17.6
-mypy>=2.4.1
+pytest-xdist>=3.9.0
+hypothesis>=6.179.0
+ruff>=0.17.8
+mypy>=2.5.0
 types-PyYAML
-icalendar>=7.3.2
+icalendar>=7.3.3
